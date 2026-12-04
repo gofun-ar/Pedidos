@@ -382,7 +382,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
 </script>
 <script>
 (() => {
-let API = 'https://api-ego.easygoband.com/prod-v2'; const TK = 'https://toolkit.easygoband.com/prod-v2';
+let API = 'https://api-ego.easygoband.com/prod-v2', TK = 'https://toolkit.easygoband.com/prod-v2'; // con intermediario, ambos vienen de config/{v}.json
 // Local por URL (?v=jet), igual que Gestión de Pedidos: la API key sale de config/{v}.json del repositorio
 const VENUE = (new URLSearchParams(location.search).get('v') || new URLSearchParams(location.search).get('venue') || '').toLowerCase().trim();
 const NS = 'gofun2.control.' + (VENUE ? VENUE + '.' : '');
@@ -492,7 +492,7 @@ async function pullRefundsToolkit(win) {
       off += d.length; if (d.length < 1000) break;
     }
     st.refOk = true;
-  } catch (e) { st.refOk = false; st.refErr = 'Toolkit sin acceso desde este sitio'; }
+  } catch (e) { st.refOk = false; st.refErr = st.viaProxy ? 'intermediario: ' + e.message : 'Toolkit sin acceso desde este sitio'; }
 }
 
 // ---- Telegram
@@ -550,7 +550,7 @@ function stop() { st.running = false; clearTimeout(st.timer); clearInterval(st.o
 function render() {
   const r = st.res; if (!r) return; const k = r.kpis;
   $('#evName').textContent = cfg.name || 'Evento';
-  $('#refStatus').textContent = st.refOk === false ? 'reembolsos: sin acceso (' + st.refErr + ') — usá 🔗 Puente' : st.refOk == null ? 'reembolsos: —' : `reembolsos: ${k.refunds} · ${money(k.refundAmt)}${st.refSrc === 'puente' ? ' (puente ' + hhmm(st.bridgeAt) + ')' : ''}`;
+  $('#refStatus').textContent = st.refOk === false ? 'reembolsos: sin acceso (' + st.refErr + ')' + (st.viaProxy ? '' : ' — usá 🔗 Puente') : st.refOk == null ? 'reembolsos: —' : `reembolsos: ${k.refunds} · ${money(k.refundAmt)}${st.refSrc === 'puente' ? ' (puente ' + hhmm(st.bridgeAt) + ')' : ''}`;
   $('#refStatus').className = 'pill' + (st.refOk === false ? ' err' : '');
   $('#kpis').innerHTML = [
     ['Ventas', money(k.amt)], ['Pedidos', k.orders.toLocaleString('es-AR')], ['Operadores', k.ops], ['Último pedido', hhmm(k.last)],
@@ -771,14 +771,16 @@ async function loadVenueConfig() {
       const r = await fetch(`${u}?_=${Date.now()}`, { cache: 'no-store' });
       if (!r.ok) continue;
       const c = await r.json(); if (!c.apiKey) continue;
-      st.repo = { apiKey: c.apiKey, apiUrl: c.apiUrl, venueName: c.venueName, cached: false };
-      ls.set('repoCache', { apiKey: c.apiKey, apiUrl: c.apiUrl, venueName: c.venueName });
+      st.repo = { apiKey: c.apiKey, apiUrl: c.apiUrl, toolkitUrl: c.toolkitUrl, venueName: c.venueName, cached: false };
+      ls.set('repoCache', { apiKey: c.apiKey, apiUrl: c.apiUrl, toolkitUrl: c.toolkitUrl, venueName: c.venueName });
       break;
     } catch (e) { /* probar la siguiente fuente */ }
   }
   if (!st.repo) { const c = ls.get('repoCache', null); if (c && c.apiKey) st.repo = Object.assign({ cached: true }, c); }
   if (!st.repo) { alertBox(`No se encontró config/${VENUE}.json en el repositorio`); return false; }
   cfg.key = st.repo.apiKey; if (st.repo.apiUrl) API = st.repo.apiUrl.replace(/\/$/, '');
+  // con intermediario (toolkitUrl en el JSON) los reembolsos llegan directo: el puente deja de hacer falta
+  if (st.repo.toolkitUrl) { TK = st.repo.toolkitUrl.replace(/\/$/, ''); st.viaProxy = true; $('#btnBridge').hidden = true; }
   if (!cfg.name && st.repo.venueName) cfg.name = st.repo.venueName;
   if (st.repo.cached) { $('#status').className = 'pill err'; $('#status').textContent = 'config del repositorio offline · usando copia guardada'; }
   return true;
