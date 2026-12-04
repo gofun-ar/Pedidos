@@ -14,7 +14,7 @@
 //   ALLOWED_ORIGINS  (texto)   orígenes permitidos separados por coma. Default: https://gofun-ar.github.io
 //   TG_TOKEN         (secreto) token del bot de Telegram (BotFather)
 //   TG_CHAT          (texto)   chat ID donde llegan las alertas (grupo: número negativo)
-//   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"alta","beat":60,"excl":"Oficina"},"jet":{"sev":"media"},"jones":{"off":true},"tokyo":{"chat":"-100..."}}
+//   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"media","beat":60,"excl":"Oficina"},"jet":{"sev":"media"},"jones":{"off":true},"tokyo":{"chat":"-100..."}}
 //   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada y alertas ya enviadas
 //
 // Seguridad:
@@ -85,7 +85,7 @@ const alertKey = a => [a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.r
 
 function alertsConf(env, venue) {
   let all = {}; try { all = env.ALERTS ? (typeof env.ALERTS === 'string' ? JSON.parse(env.ALERTS) : env.ALERTS) : {}; } catch { all = {}; }
-  return Object.assign({ sev: 'alta', beat: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: NAMES[venue] || venue }, all['*'] || {}, all[venue] || {});
+  return Object.assign({ sev: 'media', beat: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: NAMES[venue] || venue }, all['*'] || {}, all[venue] || {});
 }
 
 async function up(v, base, path) {
@@ -222,7 +222,9 @@ async function runVenue(env, venue, v, now) {
     const min = SEVN[conf.sev] || 3;
     const { results } = await env.DB.prepare('SELECT k FROM ctl_sent WHERE venue = ? AND jornada = ?').bind(venue, win.d).all();
     const sent = new Set(results.map(r => r.k));
-    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)));
+    // los duplicados esperan 10 min antes de avisar: si en ese lapso se reembolsan, pasan a "solucionado" y no se mandan
+    const holdDup = a => /uplicad/.test(a.rule) && now - a.t < (ControlEngine.DEF.dupSolvedWindowSec || 600) * 1000;
+    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)) && !holdDup(a));
     // un silencio que ya se avisó EN CURSO no se vuelve a mandar cuando la barra retoma: se marca sin enviar
     const echo = fresh.filter(a => a.rule === 'Barra en silencio' && !a.live && sent.has(alertKey(Object.assign({}, a, { live: true }))));
     fresh = fresh.filter(a => !echo.includes(a));

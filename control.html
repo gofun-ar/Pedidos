@@ -244,12 +244,12 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
       const solved = !!prev && (refundedIds.has(o.id) || refundedIds.has(prev.id));
       // fuera de la ventana corta solo se muestra si ya fue corregido con reembolso (doble cobro detectado tarde)
       if (prev && (gapS <= cfg.dupWindowSec || (solved && gapS <= cfg.dupSolvedWindowSec))) {
-        add(solved ? 'ok' : 'baja', 'Posible duplicado', o, `Misma pulsera, mismo pedido (${money(o.amt)}) dos veces en ${Math.round((o.t - prev.t) / 1000)}s · #${prev.ref} y #${o.ref}${solved ? ' · SOLUCIONADO: uno de los dos fue reembolsado' : ''}`, [prev.id, o.id], { solved });
+        add(solved ? 'ok' : 'alta', 'Posible duplicado', o, `Misma pulsera, mismo pedido (${money(o.amt)}) dos veces en ${Math.round((o.t - prev.t) / 1000)}s · #${prev.ref} y #${o.ref}${solved ? ' · SOLUCIONADO: uno de los dos fue reembolsado' : ''}`, [prev.id, o.id], { solved });
         if (!solved) (dupBy[o.op] = dupBy[o.op] || []).push(o);
       }
       lastBy.set(k, o);
     }
-    for (const op in dupBy) if (dupBy[op].length >= cfg.dupOpMax) { const os = dupBy[op], l = os[os.length - 1]; add('media', 'Duplicados repetidos', l, `${os.length} cobros duplicados en la noche por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id)); }
+    for (const op in dupBy) if (dupBy[op].length >= cfg.dupOpMax) { const os = dupBy[op], l = os[os.length - 1]; add('alta', 'Duplicados repetidos', l, `${os.length} cobros duplicados en la noche por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id)); }
 
     // ---- 3. silencios por barra
     const allTs = orders.map(o => o.t);
