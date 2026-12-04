@@ -7,14 +7,270 @@
 //   GET https://<worker>/<local>/ego/devices/orders?...   -> https://api-ego.easygoband.com/prod-v2/devices/orders?...
 //   GET https://<worker>/<local>/tk/transactions?...      -> https://toolkit.easygoband.com/prod-v2/transactions?...
 //
+// Alertas de Telegram (tarea programada, cada 1 minuto): ver sección "ALERTAS" más abajo.
+//
 // Secretos / variables (Cloudflare → Worker → Settings → Variables and Secrets):
 //   VENUES           (secreto) JSON: {"lamagica": {"key": "<key Easygoband>", "token": "<token del panel>"}, ...}
 //   ALLOWED_ORIGINS  (texto)   orígenes permitidos separados por coma. Default: https://gofun-ar.github.io
+//   TG_TOKEN         (secreto) token del bot de Telegram (BotFather)
+//   TG_CHAT          (texto)   chat ID donde llegan las alertas (grupo: número negativo)
+//   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"alta","beat":60,"excl":"Oficina"},"jet":{"sev":"media"},"jones":{"off":true},"tokyo":{"chat":"-100..."}}
+//   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada y alertas ya enviadas
 //
 // Seguridad:
 //   - Solo GET y solo las rutas de lectura listadas en ALLOW: nadie puede crear pedidos, recargas ni reembolsos.
 //   - La key de Easygoband nunca sale del Worker. Si un token se filtra, se cambia en VENUES y en el JSON
 //     del repo, sin pedirle nada a Easygoband.
+
+// ---- Motor de reglas (mismo archivo que usa el panel: ctl/engine.js)
+// Motor de reglas — Control de barras (Easygoband). Sin dependencias.
+// analyze(rawOrders, rawRefunds, opsMap, cfg) -> {alerts, ops, stations, kpis}
+(function (root) {
+  const DEF = {
+    silenceMin: 15,          // minutos sin ventas en una barra activa
+    silenceMinOthers: 20,    // ventas del resto del evento en ese hueco para que cuente
+    silenceExpMedia: 10, silenceExpAlta: 25, // pedidos que la barra 'debería' haber hecho en el hueco, según su ritmo de la hora previa
+    dupWindowSec: 15,        // misma pulsera + mismo pedido + misma barra (doble cobro / doble pasada)
+    dupOpMax: 3,             // duplicados del mismo operador para escalar
+    dupSolvedWindowSec: 600, // par idéntico con reembolso dentro de este lapso = duplicado solucionado
+    bucketMin: 30, roleShare: 0.8,
+    mixMinUnits: 40,         // unidades mínimas del operador para evaluar mix
+    priceIdxThr: 0.80, priceIdxHigh: 0.70, // precio medio por unidad del operador / esperado en su barra y franja
+    liftThr: 2.0, liftMinUnits: 15,
+    rhythmThr: 0.5, rhythmMinHours: 1, rhythmMinOps: 3,
+    invLiftThr: 3, invMinUnits: 10,
+    refundFixMin: 10,        // reembolso seguido de un nuevo cobro a la misma pulsera en la misma barra = corrección
+    refundLateMin: 30, refundOpMax: 15, refundSellerMax: 4, // reembolsos hechos por un supervisor / ventas reembolsadas de un mismo bartender
+    pinWindowSec: 120,
+    regularMinOrders: 8, regularShare: 0.9,
+    overrideMinObs: 10,
+    gapBreakMin: 20,
+  };
+  const SEV = { alta: 3, media: 2, baja: 1, ok: 0 };
+  const isCard = n => /tarjeta|pulsera|cashless/i.test(n || '');
+
+  function norm(o) {
+    const pays = o.order_payments || [];
+    const lines = (o.order_lines || []).filter(l => !l.parent_order_line_id && !isCard(l.name)).map(l => ({
+      id: l.item_id, n: l.name, q: l.quantity || 1, p: l.price || 0,
+      // invitation.quantity viene en $ de token (no unidades): si hay invitación, toda la línea es invitada
+      inv: (l.order_line_invitations || []).length ? (l.quantity || 1) : 0,
+      invVal: (l.order_line_invitations || []).reduce((a, i) => a + (i.quantity || 0), 0),
+      invName: (l.order_line_invitations || [])[0]?.invitation_name || null,
+    }));
+    return {
+      id: o.id, ref: o.reference, seq: o.sequence, t: Date.parse(o.created_at),
+      st: o.station?.name || '?', stId: o.station?.id, op: o.operator_id, dev: o.device_id,
+      uid: pays[0]?.user_id || null, ext: pays.map(p => p.external_id),
+      amt: pays.reduce((a, p) => a + (p.amount || 0), 0), lines,
+      units: lines.reduce((a, l) => a + l.q, 0),
+      sig: lines.map(l => l.id + 'x' + l.q).sort().join('|'),
+    };
+  }
+  const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const hhmm = t => new Date(t - 3 * 3600e3).toISOString().slice(11, 16);
+  const money = v => '$' + Math.round(v).toLocaleString('es-AR');
+
+  function analyze(rawOrders, rawRefunds, opsMap, cfg) {
+    cfg = Object.assign({}, DEF, cfg || {});
+    const opName = id => { const v = opsMap && opsMap[id]; return (typeof v === 'string' ? v : v && v.n) || (id ? id.slice(0, 8) : '—'); };
+    const orders = rawOrders.map(norm).filter(o => o.units > 0 || o.amt > 0).sort((a, b) => a.t - b.t);
+    const byExt = new Map(); orders.forEach(o => o.ext.forEach(e => byExt.set(e, o)));
+    const alerts = [];
+    const add = (sev, rule, o, msg, ev, extra) => alerts.push(Object.assign({ sev, rule, t: o.t, st: o.st, op: o.op, opName: opName(o.op), msg, ev: ev || [] }, extra || {}));
+
+    // ---- agregados por barra y operador
+    const S = {}, O = {};
+    for (const o of orders) {
+      const s = S[o.st] || (S[o.st] = { st: o.st, n: 0, amt: 0, units: 0, rev: 0, inv: 0, prod: {}, ops: new Set(), ts: [] });
+      const k = o.st + '|' + o.op;
+      const p = O[k] || (O[k] = { key: k, st: o.st, op: o.op, opName: opName(o.op), n: 0, amt: 0, units: 0, rev: 0, inv: 0, prod: {}, ts: [], devs: new Set(), alerts: 0, score: 0, refunds: 0, refundAmt: 0, refundsFix: 0 });
+      s.n++; p.n++; s.amt += o.amt; p.amt += o.amt; s.ops.add(o.op); s.ts.push(o.t); p.ts.push(o.t); p.devs.add(o.dev);
+      for (const l of o.lines) {
+        const paidQ = Math.max(0, l.q - l.inv);
+        s.units += l.q; p.units += l.q; s.inv += l.inv; p.inv += l.inv;
+        s.rev += paidQ * l.p; p.rev += paidQ * l.p;
+        s.prod[l.n] = (s.prod[l.n] || 0) + l.q; p.prod[l.n] = (p.prod[l.n] || 0) + l.q;
+      }
+    }
+
+    // ---- 1. precio distinto al de lista (override) y pedidos en $0 sin invitación
+    const priceObs = {};
+    for (const o of orders) for (const l of o.lines) if (!l.inv) { const m = priceObs[l.id] || (priceObs[l.id] = {}); m[l.p] = (m[l.p] || 0) + 1; }
+    const listPrice = {};
+    for (const id in priceObs) { const e = Object.entries(priceObs[id]); const tot = e.reduce((a, x) => a + x[1], 0); if (tot >= cfg.overrideMinObs) listPrice[id] = +e.sort((a, b) => b[1] - a[1])[0][0]; }
+    for (const o of orders) {
+      for (const l of o.lines) {
+        const lp = listPrice[l.id];
+        if (!l.inv && lp != null && l.p < lp) add(l.p === 0 ? 'alta' : 'media', 'Precio bajo lista', o, `${l.q}× ${l.n} cobrado a ${money(l.p)} (lista ${money(lp)}) · pedido #${o.ref}`, [o.id]);
+      }
+      if (o.amt === 0 && o.lines.every(l => !l.inv) && o.units > 0) add('alta', 'Pedido en $0', o, `Pedido #${o.ref} sin cobro ni invitación: ${o.lines.map(l => l.q + '× ' + l.n).join(', ')}`, [o.id]);
+    }
+
+    // Acepta dos formatos: backoffice Gofun (/backoffice/events/{id}/order-refunds: order_id, operator_id, created_at)
+    // y Toolkit v2 (/transactions tipo ORDER_REFUND: original_transaction_id, operator, moment, amount en centavos).
+    const byId = new Map(orders.map(o => [o.id, o]));
+    const refunds = (rawRefunds || []).map(r => {
+      if (r.order_id !== undefined || r.operator_id !== undefined) {
+        const orig = byId.get(r.order_id) || null;
+        const amt = r.amount != null ? r.amount : (r.order_payments || r.payments || []).reduce((a, p) => a + (p.amount || 0), 0) || (orig ? orig.amt : 0);
+        return { id: r.id, t: Date.parse(r.created_at), amt, op: r.operator_id, uid: r.user_id || null, orig };
+      }
+      if (r.type === 'ORDER_REFUND') return { id: r.id, t: Date.parse(r.moment), amt: (r.amount || 0) / 100, op: r.operator, uid: r.user_id, orig: byExt.get(r.original_transaction_id) || null };
+      return null;
+    }).filter(Boolean).sort((a, b) => a.t - b.t);
+    const refundedIds = new Set(refunds.filter(r => r.orig).map(r => r.orig.id)), refundedIdsAll = refundedIds;
+
+    // ---- 2. duplicados (si alguno de los dos pedidos tiene reembolso, queda como solucionado)
+    const lastBy = new Map(), dupBy = {};
+    for (const o of orders) {
+      if (!o.uid || !o.amt) continue;
+      const k = o.uid + '|' + o.op + '|' + o.st + '|' + o.sig + '|' + o.amt; // duplicado = mismo operador + misma pulsera
+      const prev = lastBy.get(k);
+      const gapS = prev ? (o.t - prev.t) / 1000 : Infinity;
+      const solved = !!prev && (refundedIds.has(o.id) || refundedIds.has(prev.id));
+      // fuera de la ventana corta solo se muestra si ya fue corregido con reembolso (doble cobro detectado tarde)
+      if (prev && (gapS <= cfg.dupWindowSec || (solved && gapS <= cfg.dupSolvedWindowSec))) {
+        add(solved ? 'ok' : 'baja', 'Posible duplicado', o, `Misma pulsera, mismo pedido (${money(o.amt)}) dos veces en ${Math.round((o.t - prev.t) / 1000)}s · #${prev.ref} y #${o.ref}${solved ? ' · SOLUCIONADO: uno de los dos fue reembolsado' : ''}`, [prev.id, o.id], { solved });
+        if (!solved) (dupBy[o.op] = dupBy[o.op] || []).push(o);
+      }
+      lastBy.set(k, o);
+    }
+    for (const op in dupBy) if (dupBy[op].length >= cfg.dupOpMax) { const os = dupBy[op], l = os[os.length - 1]; add('media', 'Duplicados repetidos', l, `${os.length} cobros duplicados en la noche por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id)); }
+
+    // ---- 3. silencios por barra
+    const allTs = orders.map(o => o.t);
+    // pedidos esperados en un hueco = ventas de la barra en la hora previa × minutos del hueco / 60
+    const expected = (ts, i, gapMin) => { let c = 0; for (let j = i; j >= 0 && ts[i] - ts[j] <= 3600e3; j--) c++; return c * gapMin / 60; };
+    const countBetween = (a, b) => { let lo = 0, hi = allTs.length; while (lo < hi) { const m = (lo + hi) >> 1; allTs[m] <= a ? lo = m + 1 : hi = m; } let c = 0; for (let i = lo; i < allTs.length && allTs[i] < b; i++) c++; return c; };
+    for (const st in S) {
+      const ts = S[st].ts; if (ts.length < 30) continue;
+      for (let i = 1; i < ts.length; i++) {
+        const gap = (ts[i] - ts[i - 1]) / 60000;
+        if (gap >= cfg.silenceMin) {
+          const others = countBetween(ts[i - 1], ts[i]), exp = expected(ts, i - 1, gap);
+          if (others >= cfg.silenceMinOthers && exp >= cfg.silenceExpMedia) {
+            const fake = { t: ts[i - 1], st, op: null };
+            add(exp >= cfg.silenceExpAlta ? 'alta' : 'media', 'Barra en silencio', fake, `${st} sin ventas ${Math.round(gap)} min (${hhmm(ts[i - 1])}–${hhmm(ts[i])}); a su ritmo previo debería haber hecho ~${Math.round(exp)} pedidos. El resto vendió ${others}`, [], { tEnd: ts[i] });
+          }
+        }
+      }
+    }
+
+    // silencio en curso (modo en vivo): la barra no vende desde hace X min y el resto sí
+    if (cfg.now) for (const st in S) {
+      const ts = S[st].ts; if (ts.length < 30) continue;
+      const last = ts[ts.length - 1], gap = (cfg.now - last) / 60000;
+      if (gap >= cfg.silenceMin) { const others = countBetween(last, cfg.now), exp = expected(ts, ts.length - 1, gap); if (others >= cfg.silenceMinOthers && exp >= cfg.silenceExpMedia) add(exp >= cfg.silenceExpAlta ? 'alta' : 'media', 'Barra en silencio', { t: last, st, op: null }, `${st} sin ventas hace ${Math.round(gap)} min (última ${hhmm(last)}); a su ritmo previo debería llevar ~${Math.round(exp)} pedidos. EN CURSO`, [], { live: true }); }
+    }
+
+    // ---- 4. horas activas y ritmo
+    const activeH = ts => { let h = 0; for (let i = 1; i < ts.length; i++) { const g = ts[i] - ts[i - 1]; if (g < cfg.gapBreakMin * 60000) h += g; } return h / 3600e3; };
+    for (const k in O) { const p = O[k]; p.hours = activeH(p.ts); p.rate = p.hours > 0 ? p.n / p.hours : 0; p.avgTicket = p.n ? p.amt / p.n : 0; p.priceIdx = p.units ? p.rev / Math.max(1, p.units - p.inv) : 0; }
+    for (const st in S) {
+      const s = S[st]; const peers = Object.values(O).filter(p => p.st === st && p.hours >= cfg.rhythmMinHours);
+      s.medRate = median(peers.map(p => p.rate)); s.priceIdx = s.units ? s.rev / Math.max(1, s.units - s.inv) : 0;
+      s.medTicket = median(Object.values(O).filter(p => p.st === st && p.n >= 10).map(p => p.avgTicket));
+      if (peers.length >= cfg.rhythmMinOps) for (const p of peers) if (p.rate < s.medRate * cfg.rhythmThr)
+        add('baja', 'Ritmo bajo', { t: p.ts[p.ts.length - 1], st, op: p.op }, `${p.n} pedidos en ${p.hours.toFixed(1)} h activas (${p.rate.toFixed(0)}/h) vs mediana de la barra ${s.medRate.toFixed(0)}/h`, []);
+    }
+
+    // ---- 5. mix de productos vs su barra, en la misma franja horaria
+    // Esperado = precio por unidad del resto de la barra en cada franja, ponderado por las unidades del operador en esa franja.
+    const B = cfg.bucketMin * 60000, SB = {}, OB = {};
+    for (const o of orders) {
+      const b = Math.floor(o.t / B), ks = o.st + '|' + b, ko = o.st + '|' + o.op + '|' + b;
+      const s = SB[ks] || (SB[ks] = { rev: 0, u: 0 }), p = OB[ko] || (OB[ko] = { rev: 0, u: 0, st: o.st, op: o.op, b });
+      for (const l of o.lines) if (!l.inv) { s.rev += l.q * l.p; s.u += l.q; p.rev += l.q * l.p; p.u += l.q; }
+    }
+    const expRev = {}, expU = {};
+    for (const ko in OB) { const x = OB[ko], s = SB[x.st + '|' + x.b], ru = s.u - x.u; if (ru < 10 || !x.u) continue; const k = x.st + '|' + x.op; expRev[k] = (expRev[k] || 0) + x.u * (s.rev - x.rev) / ru; expU[k] = (expU[k] || 0) + x.u; }
+    for (const k in O) {
+      const p = O[k], s = S[p.st];
+      if (p.units < cfg.mixMinUnits || s.ops.size < 2 || !expU[k]) continue;
+      const topShare = Math.max(...Object.values(p.prod)) / p.units;
+      if (topShare >= cfg.roleShare) { p.role = Object.entries(p.prod).sort((a, b) => b[1] - a[1])[0][0]; continue; } // rol especial (solo fraperas, solo tarjetas…)
+      const exp = expRev[k] / expU[k]; p.expIdx = exp; p.priceRel = exp ? p.priceIdx / exp : 1;
+    }
+    for (const k in O) {
+      const p = O[k], s = S[p.st];
+      if (p.priceRel != null && p.priceRel < cfg.priceIdxThr) add(p.priceRel < cfg.priceIdxHigh ? 'media' : 'baja', 'Mix barato', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `Precio medio por unidad ${money(p.priceIdx)} vs ${money(p.expIdx)} esperado en ${p.st} para las mismas franjas horarias (${Math.round(p.priceRel * 100)}%)`, []);
+      if (p.units < cfg.mixMinUnits || s.ops.size < 2 || p.role) continue;
+      const restU = s.units - p.units; if (restU < cfg.mixMinUnits) continue;
+      for (const prod in p.prod) {
+        const u = p.prod[prod]; if (u < cfg.liftMinUnits) continue;
+        const share = u / p.units, rest = ((s.prod[prod] || 0) - u) / restU;
+        const lift = rest > 0 ? share / rest : Infinity;
+        if (lift >= cfg.liftThr && share >= 0.1) add('baja', 'Producto sobre-representado', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `${prod}: ${Math.round(share * 100)}% de sus unidades vs ${Math.round(rest * 100)}% en el resto de ${p.st} (×${isFinite(lift) ? lift.toFixed(1) : '∞'})`, []);
+      }
+    }
+
+    // ---- 6. invitaciones concentradas
+    for (const k in O) {
+      const p = O[k], s = S[p.st]; if (p.inv < cfg.invMinUnits) continue;
+      const restInvShare = (s.inv - p.inv) / Math.max(1, s.units - p.units);
+      const share = p.inv / p.units; const lift = restInvShare > 0 ? share / restInvShare : Infinity;
+      if (lift >= cfg.invLiftThr) add('media', 'Invitaciones concentradas', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `${p.inv} unidades con invitación (${Math.round(share * 100)}% de sus unidades) vs ${(restInvShare * 100).toFixed(1)}% en el resto de ${p.st}`, []);
+    }
+
+    // ---- 7. reembolsos
+    const refBy = {}, uidIdx = {};
+    for (const o of orders) if (o.uid) (uidIdx[o.uid] = uidIdx[o.uid] || []).push(o);
+    for (const r of refunds) {
+      const o = r.orig; const st = o ? o.st : '?';
+      (refBy[r.op] = refBy[r.op] || []).push(r);
+      if (o) { const p = O[o.st + '|' + o.op]; if (p) { p.refunds++; p.refundAmt += r.amt; } }
+      const late = o ? (r.t - o.t) / 60000 : null;
+      let sev = 'baja', why = [];
+      if (o && o.op === r.op) { sev = 'alta'; why.push('lo hizo el mismo operador que cobró'); }
+      if (late != null && late > cfg.refundLateMin) { sev = sev === 'alta' ? 'alta' : 'media'; why.push(`${Math.round(late)} min después de la venta`); }
+      if (sev === 'baja' && o && o.uid) {
+        const cands = (uidIdx[o.uid] || []).filter(x => x.id !== o.id && x.st === o.st && x.t > o.t && x.t <= r.t + cfg.refundFixMin * 60000 && !refundedIdsAll.has(x.id));
+        // preferir el cobro posterior al reembolso y del mismo bartender
+        const fix = cands.sort((x, y) => ((y.t >= r.t) - (x.t >= r.t)) || ((y.op === o.op) - (x.op === o.op)) || (x.t - y.t))[0];
+        if (fix) { sev = 'ok'; r.fix = true; const pp = O[o.st + '|' + o.op]; if (pp) pp.refundsFix = (pp.refundsFix || 0) + 1; why.push(`CORRECCIÓN: se volvió a cobrar #${fix.ref} (${fix.lines.map(l => l.q + '× ' + l.n).join(', ')}, ${money(fix.amt)})`); }
+      }
+      add(sev, r.fix ? 'Reembolso por corrección' : 'Reembolso', { t: r.t, st, op: r.op }, `${money(r.amt)} reembolsado por ${opName(r.op)}${o ? ` · pedido #${o.ref} de ${opName(o.op)} (${o.lines.map(l => l.q + '× ' + l.n).join(', ')})` : ''}${why.length ? ' · ' + why.join(', ') : ''}`, o ? [o.id] : [], { refund: r.amt });
+    }
+    for (const op in refBy) if (refBy[op].length > cfg.refundOpMax) { const rs = refBy[op]; add('baja', 'Muchos reembolsos hechos', { t: rs[rs.length - 1].t, st: rs[rs.length - 1].orig?.st || '?', op }, `Hizo ${rs.length} reembolsos por ${money(rs.reduce((a, r) => a + r.amt, 0))}`, []); }
+    // ventas reembolsadas por bartender (todas sus barras)
+    const bySeller = {};
+    for (const r of refunds) if (r.orig && !r.fix) (bySeller[r.orig.op] = bySeller[r.orig.op] || []).push(r); // las correcciones no cuentan
+    for (const op in bySeller) if (bySeller[op].length >= cfg.refundSellerMax) { const rs = bySeller[op], o = rs[rs.length - 1].orig; add('media', 'Ventas reembolsadas', o, `${rs.length} ventas suyas fueron reembolsadas por ${money(rs.reduce((a, r) => a + r.amt, 0))}`, rs.map(r => r.orig.id)); }
+
+    // ---- 8. PIN compartido: mismo operador en dos dispositivos a la vez
+    const byOp = {};
+    for (const o of orders) (byOp[o.op] = byOp[o.op] || []).push(o);
+    for (const op in byOp) {
+      const os = byOp[op]; let flagged = 0;
+      for (let i = 1; i < os.length && flagged < 3; i++) if (os[i].dev !== os[i - 1].dev && os[i].t - os[i - 1].t < cfg.pinWindowSec * 1000 && os[i].st !== os[i - 1].st) {
+        add('media', 'Operador en 2 lugares', os[i], `Vendió en ${os[i - 1].st} (${hhmm(os[i - 1].t)}) y en ${os[i].st} (${hhmm(os[i].t)}) con ${Math.round((os[i].t - os[i - 1].t) / 1000)}s de diferencia, desde dispositivos distintos — ¿PIN compartido?`, [os[i - 1].id, os[i].id]); flagged++;
+      }
+    }
+
+    // ---- 9. pulsera recurrente con un mismo operador
+    const byUid = {};
+    for (const o of orders) if (o.uid) (byUid[o.uid] = byUid[o.uid] || []).push(o);
+    for (const uid in byUid) {
+      const os = byUid[uid]; if (os.length < cfg.regularMinOrders) continue;
+      const c = {}; os.forEach(o => c[o.op] = (c[o.op] || 0) + 1);
+      const [top, n] = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
+      if (n / os.length >= cfg.regularShare) { const last = os[os.length - 1]; add('baja', 'Pulsera recurrente', { t: last.t, st: last.st, op: top }, `Una misma pulsera (${uid.slice(0, 8)}) compró ${n} de ${os.length} veces a este operador, por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id).slice(0, 20), { uid }); }
+    }
+
+    // ---- puntaje por operador
+    for (const a of alerts) { const p = O[a.st + '|' + a.op] || Object.values(O).find(x => x.op === a.op); if (p) { p.alerts++; p.score += SEV[a.sev]; } }
+    const ops = Object.values(O).map(p => Object.assign({}, p, { ts: undefined, devs: p.devs.size, prod: undefined, top: Object.entries(p.prod).sort((a, b) => b[1] - a[1]).slice(0, 3) })).sort((a, b) => b.score - a.score || b.amt - a.amt);
+    const stations = Object.values(S).map(s => ({ st: s.st, n: s.n, amt: s.amt, units: s.units, inv: s.inv, ops: s.ops.size, medRate: s.medRate, medTicket: s.medTicket, priceIdx: s.priceIdx, last: s.ts[s.ts.length - 1], first: s.ts[0] })).sort((a, b) => b.amt - a.amt);
+    alerts.sort((a, b) => SEV[b.sev] - SEV[a.sev] || b.t - a.t);
+    const kpis = { orders: orders.length, amt: orders.reduce((a, o) => a + o.amt, 0), refunds: refunds.length, refundAmt: refunds.reduce((a, r) => a + r.amt, 0), ops: ops.length, alta: alerts.filter(a => a.sev === 'alta').length, media: alerts.filter(a => a.sev === 'media').length, baja: alerts.filter(a => a.sev === 'baja').length, solved: alerts.filter(a => a.sev === 'ok').length, first: orders[0]?.t, last: orders[orders.length - 1]?.t };
+    return { alerts, ops, stations, kpis, cfg };
+  }
+  root.ControlEngine = { analyze, DEF, norm };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+const ControlEngine = globalThis.ControlEngine;
+
 
 const UPSTREAM = {
   ego: 'https://api-ego.easygoband.com/prod-v2',
@@ -59,6 +315,232 @@ function loadVenues(env) {
   catch { return null; }
 }
 
+// =====================================================================================
+// ALERTAS — tarea programada (Cron Trigger "* * * * *")
+// Cada minuto, por local: baja los pedidos nuevos desde el último cursor, los guarda en D1,
+// trae reembolsos (Toolkit), corre el mismo motor del panel y manda a Telegram las alertas nuevas.
+// Jornada 8:00 a 8:00 (hora Argentina). Una alerta se manda una sola vez por jornada.
+// =====================================================================================
+const NAMES = { jet: 'Jet', jones: 'Jones', lacity: 'La City', lamagica: 'La Mágica', rocabruja: 'Roca Bruja', tokyo: 'Tokyo' };
+const SEVN = { alta: 3, media: 2, baja: 1, ok: 0 };
+const PANEL_URL = 'https://gofun-ar.github.io/Pedidos/control.html?v=';
+const UA = { 'User-Agent': 'gofun-control/1.0', 'Accept': 'application/json' };
+
+const jornadaOf = now => { const d = new Date(now - 11 * 3600e3).toISOString().slice(0, 10); const from = Date.parse(d + 'T11:00:00Z'); return { d, from, to: from + 864e5 }; };
+const hhmmAR = t => new Date(t - 3 * 3600e3).toISOString().slice(11, 16);
+const moneyAR = v => '$' + Math.round(v).toLocaleString('es-AR');
+const alertKey = a => [a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.rule === 'Barra en silencio' ? a.t : '')].join('|');
+
+function alertsConf(env, venue) {
+  let all = {}; try { all = env.ALERTS ? (typeof env.ALERTS === 'string' ? JSON.parse(env.ALERTS) : env.ALERTS) : {}; } catch { all = {}; }
+  return Object.assign({ sev: 'alta', beat: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: NAMES[venue] || venue }, all['*'] || {}, all[venue] || {});
+}
+
+async function up(v, base, path) {
+  const r = await fetch(UPSTREAM[base] + path, { headers: { 'x-api-key': v.key, ...UA } });
+  if (!r.ok) throw new Error(`HTTP ${r.status} en ${base}${path.split('?')[0]}`);
+  return r.json();
+}
+const firstAfter = async (v, seq) => (await up(v, 'ego', `/devices/orders?limit=1&offset=0&force_filter_by_device=false&sequence=${seq}`)).data?.[0];
+async function findStartSeq(v, fromMs) {
+  let lo = 0, hi = 2e9; const top = await firstAfter(v, 0); if (top) lo = top.sequence - 1;
+  let probe = lo + 1e6;
+  for (let i = 0; i < 12; i++) { const o = await firstAfter(v, probe); if (!o || Date.parse(o.created_at) >= fromMs) { hi = probe; break; } lo = probe; probe += 1e6 * (i + 1); }
+  for (let i = 0; i < 40 && hi - lo > 50; i++) { const mid = Math.floor((lo + hi) / 2); const o = await firstAfter(v, mid); if (!o || Date.parse(o.created_at) >= fromMs) hi = mid; else lo = mid; }
+  return lo;
+}
+// solo los campos que usa el motor (norm)
+const compactOrder = o => ({
+  id: o.id, reference: o.reference, sequence: o.sequence, created_at: o.created_at,
+  station: o.station ? { id: o.station.id, name: o.station.name } : null, operator_id: o.operator_id, device_id: o.device_id,
+  order_payments: (o.order_payments || []).map(p => ({ user_id: p.user_id, external_id: p.external_id, amount: p.amount })),
+  order_lines: (o.order_lines || []).map(l => {
+    const x = { name: l.name, item_id: l.item_id, quantity: l.quantity, price: l.price };
+    if (l.parent_order_line_id) x.parent_order_line_id = l.parent_order_line_id;
+    if ((l.order_line_invitations || []).length) x.order_line_invitations = l.order_line_invitations.map(i => ({ quantity: i.quantity, invitation_name: i.invitation_name }));
+    return x;
+  }),
+});
+const compactRefund = t => ({ id: t.id, type: t.type, moment: t.moment, amount: t.amount, operator: t.operator, user_id: t.user_id, original_transaction_id: t.original_transaction_id });
+
+// baja pedidos desde el cursor `seq` hasta el final (o fin de jornada)
+async function pullOrders(v, seq, win, excl, maxPages = 40) {
+  const out = [];
+  for (let page = 0; page < maxPages; page++) {
+    const j = await up(v, 'ego', `/devices/orders?limit=1000&offset=0&force_filter_by_device=false&sequence=${seq}`);
+    const d = j.data || []; if (!d.length) break;
+    let past = false;
+    for (const o of d) {
+      const t = Date.parse(o.created_at);
+      if (t >= win.to) { past = true; break; }
+      seq = o.sequence;
+      if (t >= win.from && !excl.includes((o.station?.name || '').toLowerCase())) out.push(compactOrder(o));
+    }
+    if (past || !j.meta?.has_next) break;
+  }
+  return { orders: out, seq };
+}
+async function pullRefunds(v, sinceMs, win) {
+  const out = [];
+  for (let off = 0, i = 0; i < 50; i++) {
+    const j = await up(v, 'tk', `/transactions?limit=1000&offset=${off}&notified_since=${encodeURIComponent(new Date(sinceMs).toISOString())}`);
+    const d = j.transactions || []; if (!d.length) break;
+    for (const t of d) { const m = Date.parse(t.moment); if (t.type === 'ORDER_REFUND' && m >= win.from && m < win.to) out.push(compactRefund(t)); }
+    off += d.length; if (d.length < 1000) break;
+    if (Date.parse(d[d.length - 1].notified || d[d.length - 1].moment) > win.to + 2 * 3600e3) break; // vienen ordenadas por notificación
+  }
+  return out;
+}
+async function loadOps(v) {
+  const arr = await up(v, 'ego', '/devices/operators');
+  const list = Array.isArray(arr) ? arr : (arr.operators || []); const ops = {};
+  for (const o of list) ops[o.id] = { n: [o.name, o.surname].filter(Boolean).join(' ') || null }; // nunca se guarda el PIN
+  return ops;
+}
+
+async function tgSend(env, chat, text) {
+  if (!env.TG_TOKEN || !chat) return false;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: text.slice(0, 4000), disable_web_page_preview: true }) });
+    return r.ok;
+  } catch { return false; }
+}
+const fmtAlert = a => `${a.sev === 'alta' ? '🔴' : a.sev === 'media' ? '🟠' : '🟡'} ${a.rule} · ${a.st}${a.op ? ' · ' + a.opName : ''}\n${a.msg}`;
+
+// ---- D1
+const SCHEMA = [
+  'CREATE TABLE IF NOT EXISTS ctl_state (venue TEXT PRIMARY KEY, data TEXT)',
+  'CREATE TABLE IF NOT EXISTS ctl_chunks (venue TEXT, jornada TEXT, kind TEXT, t INTEGER, data TEXT)',
+  'CREATE INDEX IF NOT EXISTS ctl_chunks_v ON ctl_chunks (venue, jornada, kind)',
+  'CREATE TABLE IF NOT EXISTS ctl_sent (venue TEXT, jornada TEXT, k TEXT, t INTEGER, PRIMARY KEY (venue, jornada, k))',
+];
+const ensureSchema = env => env.DB.batch(SCHEMA.map(s => env.DB.prepare(s)));
+async function getState(env, venue) { const r = await env.DB.prepare('SELECT data FROM ctl_state WHERE venue = ?').bind(venue).first(); return r ? JSON.parse(r.data) : {}; }
+const putState = (env, venue, s) => env.DB.prepare('INSERT INTO ctl_state (venue, data) VALUES (?, ?) ON CONFLICT(venue) DO UPDATE SET data = excluded.data').bind(venue, JSON.stringify(s)).run();
+async function addChunk(env, venue, j, kind, items, now) {
+  // trozos de ≤600 elementos (cada fila de D1 admite hasta ~2 MB)
+  const st = [];
+  for (let i = 0; i < items.length; i += 600) st.push(env.DB.prepare('INSERT INTO ctl_chunks (venue, jornada, kind, t, data) VALUES (?, ?, ?, ?, ?)').bind(venue, j, kind, now, JSON.stringify(items.slice(i, i + 600))));
+  if (st.length) await env.DB.batch(st);
+}
+async function readChunks(env, venue, j, kind) {
+  const { results } = await env.DB.prepare('SELECT data FROM ctl_chunks WHERE venue = ? AND jornada = ? AND kind = ?').bind(venue, j, kind).all();
+  const m = new Map(); for (const r of results) for (const x of JSON.parse(r.data)) m.set(x.id, x);
+  return [...m.values()];
+}
+
+// ---- una corrida para un local
+async function runVenue(env, venue, v, now) {
+  const conf = alertsConf(env, venue);
+  if (conf.off) return { venue, off: true };
+  const win = jornadaOf(now);
+  let s = await getState(env, venue);
+  if (s.lock && s.lock > now) return { venue, skipped: 'en curso' };
+  if (s.j !== win.d) { // jornada nueva: se borra lo anterior y se mantiene el cursor
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM ctl_chunks WHERE venue = ? AND jornada <> ?').bind(venue, win.d),
+      env.DB.prepare('DELETE FROM ctl_sent WHERE venue = ? AND jornada <> ?').bind(venue, win.d),
+    ]);
+    s = { j: win.d, seq: s.seq ?? null, n: 0, nRef: 0, last: 0, rfAt: 0, opsAt: 0, ops: {}, beat: 0, primed: false, sent: 0 };
+  }
+  s.lock = now + 4 * 60e3; s.run = now; await putState(env, venue, s);
+  const res = { venue, j: win.d };
+  try {
+    const excl = String(conf.excl || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+    if (s.seq == null) s.seq = await findStartSeq(v, win.from);
+    const p = await pullOrders(v, s.seq, win, excl);
+    s.seq = p.seq; res.nuevos = p.orders.length;
+    if (p.orders.length) { await addChunk(env, venue, win.d, 'o', p.orders, now); s.n += p.orders.length; s.last = Math.max(s.last || 0, ...p.orders.map(o => Date.parse(o.created_at))); }
+    if (!s.n) { res.idle = 'sin pedidos en la jornada'; return res; }
+    if (!s.last || now - s.last > 4 * 3600e3) { res.idle = 'local cerrado (sin ventas hace 4 h)'; return res; }
+
+    if (now - (s.opsAt || 0) > 30 * 60e3) { try { s.ops = await loadOps(v); s.opsAt = now; } catch (e) { res.opsErr = e.message; } }
+    const refunds = await readChunks(env, venue, win.d, 'r');
+    try {
+      const known = new Set(refunds.map(r => r.id));
+      const rf = (await pullRefunds(v, Math.max(win.from, (s.rfAt || win.from) - 15 * 60e3), win)).filter(r => !known.has(r.id));
+      if (rf.length) { await addChunk(env, venue, win.d, 'r', rf, now); refunds.push(...rf); }
+      s.rfAt = now; s.refErr = '';
+    } catch (e) { s.refErr = e.message; }
+
+    const orders = await readChunks(env, venue, win.d, 'o');
+    const out = ControlEngine.analyze(orders, refunds, s.ops || {}, Object.assign({}, conf.thr || {}, { now }));
+    const k = out.kpis; res.kpis = { orders: k.orders, amt: k.amt, alta: k.alta, media: k.media, baja: k.baja, refunds: k.refunds };
+
+    const min = SEVN[conf.sev] || 3;
+    const { results } = await env.DB.prepare('SELECT k FROM ctl_sent WHERE venue = ? AND jornada = ?').bind(venue, win.d).all();
+    const sent = new Set(results.map(r => r.k));
+    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)));
+    // un silencio que ya se avisó EN CURSO no se vuelve a mandar cuando la barra retoma: se marca sin enviar
+    const echo = fresh.filter(a => a.rule === 'Barra en silencio' && !a.live && sent.has(alertKey(Object.assign({}, a, { live: true }))));
+    fresh = fresh.filter(a => !echo.includes(a));
+    const markSent = list => list.length ? env.DB.batch(list.map(a => env.DB.prepare('INSERT OR IGNORE INTO ctl_sent (venue, jornada, k, t) VALUES (?, ?, ?, ?)').bind(venue, win.d, alertKey(a), now))) : null;
+    const head = `${conf.name} — ${hhmmAR(now)}`;
+    const link = `\n\nPanel: ${PANEL_URL}${venue}`;
+
+    if (echo.length) await markSent(echo);
+    if (!s.primed) {
+      // primera vez que se analiza esta jornada: si la noche ya venía de antes (deploy o corte), no se manda todo el historial
+      s.primed = true;
+      if (now - k.first > 30 * 60e3 && fresh.length) {
+        if (await tgSend(env, conf.chat, `ℹ️ ${head}\nMonitoreo automático iniciado con la noche en curso: ${k.orders} pedidos, ${fresh.length} alertas previas (alta ${k.alta} · media ${k.media}). Las nuevas llegan acá; las anteriores están en el panel.${link}`)) { await markSent(fresh); s.sent += fresh.length; }
+        res.enviadas = 0; res.previas = fresh.length; return res;
+      }
+    }
+    if (fresh.length) {
+      const lines = fresh.sort((a, b) => SEVN[b.sev] - SEVN[a.sev] || a.t - b.t).slice(0, 8).map(fmtAlert);
+      if (fresh.length > 8) lines.push(`…y ${fresh.length - 8} más en el panel`);
+      if (await tgSend(env, conf.chat, `⚠️ ${head}\n\n${lines.join('\n\n')}${link}`)) { await markSent(fresh); s.sent += fresh.length; res.enviadas = fresh.length; }
+      else res.tgErr = 'no se pudo enviar a Telegram';
+    }
+    const beat = (+conf.beat || 0) * 60e3;
+    if (beat && now - (s.beat || 0) > beat) {
+      if (await tgSend(env, conf.chat, `✅ ${head} · monitoreo activo · ${k.orders} pedidos · ${moneyAR(k.amt)} · alertas ${k.alta}/${k.media}/${k.baja}${s.refErr ? ' · sin reembolsos: ' + s.refErr : ''}`)) s.beat = now;
+    }
+    return res;
+  } catch (e) {
+    res.error = e.message; s.err = e.message; s.errAt = now; return res;
+  } finally {
+    s.lock = 0; s.res = res; await putState(env, venue, s);
+  }
+}
+
+async function runAll(env, now = Date.now()) {
+  const venues = loadVenues(env) || {};
+  if (!env.DB) return [{ error: 'Falta el enlace D1 "DB"' }];
+  await ensureSchema(env);
+  const out = [];
+  for (const [name, v] of Object.entries(venues)) {
+    if (!v || !v.key) continue;
+    try { out.push(await runVenue(env, name, v, now)); } catch (e) { out.push({ venue: name, error: e.message }); }
+  }
+  return out;
+}
+
+// prueba sin guardar nada: analiza una noche entera (date=AAAA-MM-DD) y devuelve el resumen
+async function dryRun(v, date, excl = ['oficina']) {
+  const win = jornadaOf(Date.parse(date + 'T15:00:00Z'));
+  const seq = await findStartSeq(v, win.from);
+  const { orders } = await pullOrders(v, seq, win, excl, 60);
+  const refunds = await pullRefunds(v, win.from, win);
+  const ops = await loadOps(v);
+  const out = ControlEngine.analyze(orders, refunds, ops, {});
+  const bySev = s => out.alerts.filter(a => a.sev === s);
+  return { jornada: win.d, kpis: out.kpis, ejemplo: [...bySev('alta'), ...bySev('media')].slice(0, 6).map(fmtAlert) };
+}
+
+// endpoints /<local>/control/{status,test,dry} (requieren el token del panel)
+async function controlRoute(env, venue, v, action, url) {
+  const conf = alertsConf(env, venue);
+  if (action === 'status') {
+    let s = {}; if (env.DB) { try { await ensureSchema(env); s = await getState(env, venue); } catch (e) { s = { err: e.message }; } }
+    return { venue, telegram: !!(env.TG_TOKEN && conf.chat), db: !!env.DB, sev: conf.sev, off: !!conf.off, jornada: s.j, pedidos: s.n, ultimaVenta: s.last ? hhmmAR(s.last) : null, ultimaCorrida: s.run ? new Date(s.run).toISOString() : null, enviadas: s.sent || 0, ultimo: s.res || null, reembolsos: s.refErr ? 'error: ' + s.refErr : 'ok' };
+  }
+  if (action === 'test') return { ok: await tgSend(env, conf.chat, `🧪 Prueba de alertas automáticas — ${conf.name}\nSi ves esto, el servidor puede avisarte aunque no haya ninguna pantalla abierta.`) };
+  if (action === 'dry') { const d = url.searchParams.get('date'); if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return { error: 'date=AAAA-MM-DD' }; return dryRun(v, d); }
+  return { error: 'acción desconocida' };
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
@@ -70,6 +552,16 @@ export default {
     if (origin && !cors['Access-Control-Allow-Origin']) return json(403, { error: 'Origen no autorizado' }, cors);
     if (url.pathname === '/' || url.pathname === '/health') return json(200, { ok: true, service: 'gofun-proxy' }, cors);
     if (request.method !== 'GET') return json(405, { error: 'Solo lectura (GET)' }, cors);
+
+    // /<local>/control/<acción>: estado y prueba de las alertas automáticas
+    const c = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/(status|test|dry)$/i);
+    if (c) {
+      const venues = loadVenues(env) || {}; const v = venues[c[1].toLowerCase()];
+      if (!v || !v.token) return json(404, { error: 'Local no configurado' }, cors);
+      if (!safeEqual(request.headers.get('x-api-key') || '', v.token)) return json(401, { error: 'Token inválido' }, cors);
+      try { return json(200, await controlRoute(env, c[1].toLowerCase(), v, c[2].toLowerCase(), url), cors); }
+      catch (e) { return json(500, { error: e.message }, cors); }
+    }
 
     // /<local>/<api>/<resto>
     const m = url.pathname.match(/^\/([a-z0-9_-]+)\/(ego|tk)(\/.*)$/i);
@@ -98,5 +590,10 @@ export default {
     headers.set('Content-Type', resp.headers.get('Content-Type') || 'application/json');
     headers.set('Cache-Control', 'no-store');
     return new Response(resp.body, { status: resp.status, headers });
+  },
+
+  // Cron Trigger (cada minuto): alertas automáticas a Telegram
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runAll(env, event.scheduledTime || Date.now()).then(r => console.log(JSON.stringify(r))));
   },
 };
