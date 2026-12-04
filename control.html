@@ -125,18 +125,11 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
     <div><label>Excluir estaciones (coma)</label><input id="cExcl" placeholder="Oficina, Boletería"></div>
   </div>
   <h4>Alertas a Telegram</h4>
-  <div class="two">
-    <div><label>Bot token</label><input id="cTgTok" type="password" autocomplete="off" placeholder="123456:ABC…"></div>
-    <div><label>Chat ID (tu usuario o grupo)</label><input id="cTgChat" placeholder="-100… o 12345…"></div>
-  </div>
-  <div class="two">
-    <div><label>Enviar desde severidad</label><select id="cTgSev"><option value="alta">Solo alta</option><option value="media">Media y alta</option></select></div>
-    <div><label>"Sigo vivo" cada (min, 0 = no)</label><input id="cTgBeat" type="number" min="0" value="60"></div>
-  </div>
-  <button id="btnTgTest" style="margin-top:8px">Probar Telegram</button>
+  <p class="note" id="tgSrv">Las alertas las manda el servidor cada minuto, aunque no haya ninguna pantalla abierta. Este panel ya no envía mensajes.</p>
+  <button id="btnTgTest" style="margin-top:8px">Enviar mensaje de prueba</button>
   <h4>Umbrales (avanzado)</h4>
   <textarea id="cThr" rows="8"></textarea>
-  <p class="note">La configuración queda guardada solo en este navegador. La API key y el token de Telegram no se suben a ningún lado.</p>
+  <p class="note">La configuración queda guardada solo en este navegador. La API key no se sube a ningún lado.</p>
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="btnCfgCancel">Cancelar</button><button class="pri" id="btnCfgSave">Guardar</button></div>
 </dialog>
 <div id="tip"></div>
@@ -489,18 +482,7 @@ async function tg(text) {
   try { const r = await fetch(`https://api.telegram.org/bot${cfg.tgTok}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: cfg.tgChat, text, disable_web_page_preview: true }) }); return r.ok; } catch { return false; }
 }
 const alertKey = a => [a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.rule === 'Barra en silencio' ? a.t : '')].join('|');
-async function notify(res) {
-  const min = SEVN[cfg.tgSev] || 3; const out = [];
-  for (const a of res.alerts) { const k = alertKey(a); if (SEVN[a.sev] >= min && !st.sent.has(k)) { st.sent.add(k); out.push(a); } }
-  if (out.length && cfg.mode === 'live') {
-    const lines = out.slice(0, 8).map(a => `${a.sev === 'alta' ? '🔴' : '🟠'} ${a.rule} · ${a.st}${a.op ? ' · ' + a.opName : ''}\n${a.msg}`);
-    if (out.length > 8) lines.push(`…y ${out.length - 8} más en el panel`);
-    await tg(`⚠️ ${cfg.name || 'Control'} — ${hhmm(Date.now())}\n\n` + lines.join('\n\n'));
-  }
-  ls.set('sent', [...st.sent].slice(-2000));
-  const beat = (+cfg.tgBeat || 0) * 60000;
-  if (cfg.mode === 'live' && beat && Date.now() - st.lastBeat > beat) { st.lastBeat = Date.now(); const k = res.kpis; await tg(`✅ ${cfg.name || 'Control'} activo ${hhmm(Date.now())} · ${k.orders} pedidos · ${money(k.amt)} · alertas ${k.alta}/${k.media}/${k.baja}${st.refOk === false ? ' · sin reembolsos en vivo' : ''}`); }
-}
+async function notify(res) { /* las alertas de Telegram las manda el servidor (proxy/worker.js) */ }
 
 // ---- ciclo
 async function recompute() {
@@ -761,19 +743,23 @@ function openCfg() {
   const fromRepo = !!st.repo; $('#cKey').disabled = fromRepo; $('#cKeyNote').hidden = !fromRepo;
   if (fromRepo) $('#cKeyNote').textContent = `Tomada del repositorio: config/${VENUE}.json${st.repo.cached ? ' (copia guardada: el repositorio no respondió)' : ''}. Para cambiarla, editá ese archivo.`;
   $('#cName').value = cfg.name; $('#cKey').value = fromRepo ? '' : cfg.key; $('#cKey').placeholder = fromRepo ? '•••••• (del repositorio)' : ''; $('#cMode').value = cfg.mode; $('#cDate').value = cfg.date || jornada('').d; $('#cPoll').value = cfg.poll; $('#cExcl').value = cfg.excl;
-  $('#cTgTok').value = cfg.tgTok; $('#cTgChat').value = cfg.tgChat; $('#cTgSev').value = cfg.tgSev; $('#cTgBeat').value = cfg.tgBeat;
+  srvStatus();
   $('#cThr').value = JSON.stringify(Object.assign({}, ControlEngine.DEF, cfg.thr), null, 1);
   $('#dCfg').showModal();
 }
 function readCfg() {
   let thr = {}; try { const t = JSON.parse($('#cThr').value); for (const k in t) if (t[k] !== ControlEngine.DEF[k]) thr[k] = t[k]; } catch { alertBox('Umbrales: JSON inválido, se mantienen los anteriores'); thr = cfg.thr; }
-  return { name: $('#cName').value.trim(), key: st.repo ? cfg.key : $('#cKey').value.trim(), mode: $('#cMode').value, date: $('#cDate').value, poll: +$('#cPoll').value || 20, excl: $('#cExcl').value, tgTok: $('#cTgTok').value.trim(), tgChat: $('#cTgChat').value.trim(), tgSev: $('#cTgSev').value, tgBeat: +$('#cTgBeat').value || 0, thr };
+  return { name: $('#cName').value.trim(), key: st.repo ? cfg.key : $('#cKey').value.trim(), mode: $('#cMode').value, date: $('#cDate').value, poll: +$('#cPoll').value || 20, excl: $('#cExcl').value, tgTok: '', tgChat: '', thr };
 }
 function alertBox(m) { $('#status').className = 'pill err'; $('#status').textContent = m; }
 $('#btnCfg').onclick = openCfg;
 $('#btnCfgCancel').onclick = () => $('#dCfg').close();
 $('#btnCfgSave').onclick = () => { cfg = readCfg(); ls.set('cfg', cfg); $('#dCfg').close(); $('#evName').textContent = cfg.name || '—'; };
-$('#btnTgTest').onclick = async () => { const c = readCfg(); const old = cfg; cfg = Object.assign({}, cfg, { tgTok: c.tgTok, tgChat: c.tgChat }); const ok = await tg(`🧪 Prueba del Control de Barras${c.name ? ' — ' + c.name : ''}`); cfg = old; $('#btnTgTest').textContent = ok ? '✓ Enviado' : '✗ Falló (revisá token y chat ID)'; };
+$('#btnTgTest').onclick = async () => { const r = await ctlApi('test'); $('#btnTgTest').textContent = r && r.ok ? '✓ Enviado' : '✗ Falló: ' + (r && r.error || 'falta configurar el bot en el servidor'); };
+const ctlBase = () => st.viaProxy ? TK.replace(/\/tk$/, '/control') : null;
+async function ctlApi(a) { const b = ctlBase(); if (!b) return { error: 'abrí el panel con ?v=<local>' }; try { const r = await fetch(b + '/' + a, { headers: { 'x-api-key': cfg.key } }); return await r.json(); } catch (e) { return { error: e.message }; } }
+async function srvStatus() { const el = $('#tgSrv'); const r = await ctlApi('status'); if (!r || r.error) { el.textContent = 'Las alertas las manda el servidor (no se pudo leer su estado: ' + (r && r.error) + ').'; return; }
+  el.textContent = (r.telegram ? '✓ Servidor enviando alertas ' + (r.sev === 'media' ? 'media y alta' : 'alta') + ' a Telegram cada minuto, sin necesidad de pantallas abiertas.' : '⚠ El servidor todavía no tiene el bot de Telegram configurado.') + (r.ultimaCorrida ? ' Última revisión ' + hhmm(Date.parse(r.ultimaCorrida)) + '.' : '') + (r.enviadas ? ' Enviadas hoy: ' + r.enviadas + '.' : ''); }
 $('#btnStart').onclick = () => st.running ? stop() : start();
 $('#btnCsv').onclick = csv;
 document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['alertas', 'envivo', 'barras', 'operadores', 'graficos'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'graficos') renderCharts(); if (a.dataset.t === 'envivo') renderLive(); });
