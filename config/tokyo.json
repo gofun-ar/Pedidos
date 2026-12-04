@@ -1,8 +1,11 @@
 {
   "venueName": "Tokyo",
-  "apiKey": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkYzkzOWMxMy0wZmZhLTQwZWYtYjQzYy0yNjRhNTU5ZTEyZDQiLCJhdWQiOiI0MWI0MDU0OS1kZjIzLTRhMmMtYmM1ZC1jZTg3M2IxMjg3OWUiLCJpc3MiOiJBUEkgRUdPIiwiaWF0IjoxNzc4MjA2MTMyLCJzZXEiOiI5NWI3NzEwOC04ZTlhLTQxM2YtYTRhNy1jYWUzNmExOTUwZjEifQ._3JMgCfyaRvteshIEwsQnWV-WvWy17TRRcd-Z3Mgu0M",
+  "apiKey": "gf_NPnh59lUlJ8a7ixESN5S5MkWidaKdH-d",
   "startSequence": 6596224,
   "stationIds": [
     2142
-  ]
+  ],
+  "apiUrl": "https://gofun-proxy.gofun-argentina.workers.dev/tokyo/ego",
+  "toolkitUrl": "https://gofun-proxy.gofun-argentina.workers.dev/tokyo/tk",
+  "pollSec": 6
 }

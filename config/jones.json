@@ -1,8 +1,11 @@
 {
   "venueName": "Jones",
-  "apiKey": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJlM2NiMGNiMy0wYmI3LTRlYTQtYTc4MC05NjNmODZmZDUyODUiLCJhdWQiOiIwNjZkODBjMS0yNzdjLTQ3YzktYTJhOC1iNWFmNmIyNDBmNjQiLCJpc3MiOiJBUEkgRUdPIiwiaWF0IjoxNzkzODQwODA5LCJzZXEiOiI0NmUxMzMxOC1iMmIxLTQwY2QtYWUzYi1iZTUyMjlmNTY5YjcifQ.4knPGcOQ3zTzO0SoClak7itJ5xwLwVt7p49dB3BNmKQ",
+  "apiKey": "gf_jXhYuGy9I3aqTPg34k8Ln9a-MoBKVaQr",
   "startSequence": 6596224,
   "stationIds": [
     3762
-  ]
+  ],
+  "apiUrl": "https://gofun-proxy.gofun-argentina.workers.dev/jones/ego",
+  "toolkitUrl": "https://gofun-proxy.gofun-argentina.workers.dev/jones/tk",
+  "pollSec": 6
 }

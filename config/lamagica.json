@@ -1,4 +1,7 @@
 {
   "venueName": "La Mágica",
-  "apiKey": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI3YzYxNWE3YS01YjliLTRjYjctODNkZS02M2YyNDllMDQwZGYiLCJhdWQiOiJlYzJkZDQxZS1kYWIwLTRkNGEtYmNkMC03ZGZmZTc3Zjc4OTQiLCJpc3MiOiJBUEkgRUdPIiwiaWF0IjoxNzc2NDU5OTkwLCJzZXEiOiI0MzQzNDY1NS02OWUyLTRiNGMtYmQxMy00MWYyYjI1OGVkZDQifQ.oMP5zcIyj-yCsSqDlC-52mGOsOjVNNXYJ30flebKsWg"
+  "apiKey": "gf_rD2BDaDjmz29F3lc9oZcZq_HSQCNbLIu",
+  "apiUrl": "https://gofun-proxy.gofun-argentina.workers.dev/lamagica/ego",
+  "toolkitUrl": "https://gofun-proxy.gofun-argentina.workers.dev/lamagica/tk",
+  "pollSec": 6
 }

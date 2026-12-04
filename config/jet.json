@@ -1,8 +1,11 @@
 {
   "venueName": "Jet",
-  "apiKey": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0ZTRjZWZmNS1kZDgxLTQ3YzYtODg5My1lMDc3MmM2NzNlMzIiLCJhdWQiOiIyODMwZGNiOC1kMTFhLTRlYjQtOWI0YS04N2I1NWZlMDhkMGYiLCJpc3MiOiJBUEkgRUdPIiwiaWF0IjoxNzIwODAxMjIxLCJzZXEiOiI1ZmFiNmMxMi1jZDIzLTRjZjMtOGM2Ni0xMzRmZWU0ZDEzNDYifQ.focx85apnU9dbCqTVlw5ihwomyUtLI231xi7uQGJG1o",
+  "apiKey": "gf_pyQNhMcO_eLKHiYeMO76_3F-fQYak18g",
   "startSequence": 6596224,
   "stationIds": [
     146
-  ]
+  ],
+  "apiUrl": "https://gofun-proxy.gofun-argentina.workers.dev/jet/ego",
+  "toolkitUrl": "https://gofun-proxy.gofun-argentina.workers.dev/jet/tk",
+  "pollSec": 6
 }
