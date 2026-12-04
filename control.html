@@ -40,7 +40,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 8px;b
 /* gráficos */
 .viz{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--grid:#2a2f37;--axis:#8b929c}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:12px}
-@media(max-width:600px){.charts{grid-template-columns:1fr}}
+@media(max-width:600px){.charts{grid-template-columns:1fr}header{padding:8px 10px;gap:6px;position:static}th{top:0}h1{font-size:15px}.kpis{grid-template-columns:repeat(2,1fr);padding:10px}.kpi b{font-size:18px}nav{overflow-x:auto}nav a{padding:10px 10px;white-space:nowrap}main{padding:10px}.row input{flex:1;min-width:0}table{font-size:12px}#t-operadores{overflow-x:auto}}
 .chart{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
 .chart.wide{grid-column:1/-1}.chart h3{margin:0;font-size:14px}.chart .sub{color:var(--mut);font-size:12px;margin:2px 0 8px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mut);margin:0 0 6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
@@ -63,7 +63,6 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
   <span class="pill" id="refStatus" title="Reembolsos">reembolsos: —</span>
   <span style="flex:1"></span>
   <button class="pri" id="btnStart">▶ Iniciar</button>
-  <button id="btnBridge" title="Abre una ventana de docs.easygoband.rocks que trae los reembolsos de Toolkit">🔗 Puente reembolsos</button>
   <button id="btnCsv">⬇ Cierre (CSV)</button>
   <button id="btnCfg">⚙</button>
 </header>
@@ -83,7 +82,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
   <section id="t-graficos" class="viz" hidden>
     <div class="row"><select id="gSt"><option value="">Todas las barras</option></select><span class="mut" style="font-size:12px">El filtro aplica a los gráficos por operador. Tocá una barra del gráfico para ver el detalle del operador.</span></div>
     <div class="charts">
-      <div class="chart wide"><h3>Ventas por franja, por barra</h3><div class="sub">$ cobrados cada 30 minutos (hora Argentina) · pasá el mouse para ver el detalle</div><div class="legend" id="lgHour"></div><div id="cHour"></div></div>
+      <div class="chart wide"><h3>Ventas por franja, por barra</h3><div class="sub">$ cobrados cada 30 minutos (hora Argentina) · tocá o pasá el mouse para ver el detalle</div><div class="legend" id="lgHour"></div><div id="cHour"></div></div>
       <div class="chart"><h3>Pedidos por hora activa, por operador</h3><div class="sub">Ritmo de cada operador en las horas que estuvo vendiendo · la línea marca la mediana</div><div class="scroll" id="cRate"></div></div>
       <div class="chart"><h3>Alertas por operador</h3><div class="sub">Sin contar las solucionadas · ordenado por puntaje</div><div class="legend" id="lgAl"></div><div class="scroll" id="cAl"></div></div>
       <div class="chart"><h3>Reembolsos sobre ventas de cada operador</h3><div class="sub">Cantidad de ventas reembolsadas · las correcciones son reembolso + nuevo cobro</div><div class="legend" id="lgRf"></div><div class="scroll" id="cRf"></div></div>
@@ -106,14 +105,6 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
     <div><label>Consulta cada (segundos)</label><input id="cPoll" type="number" min="5" value="20"></div>
     <div><label>Excluir estaciones (coma)</label><input id="cExcl" placeholder="Oficina, Boletería"></div>
   </div>
-  <h4>Reembolsos (backoffice Gofun)</h4>
-  <label>URL ({event} se reemplaza por el ID del evento)</label><input id="cRfUrl">
-  <div class="two">
-    <div><label>ID del evento (vacío = lo toma de la configuración del dispositivo)</label><input id="cEvId" placeholder="329"></div>
-    <div><label>Header de autenticación</label><input id="cRfHdr" placeholder="Authorization"></div>
-  </div>
-  <label>Valor del header (ej. Bearer eyJ…)</label><input id="cRfTok" type="password" autocomplete="off">
-  <p class="note">Si queda vacío, se usa el <b>puente</b>: (1) arrastrá este botón a la barra de favoritos → <a id="bmk" style="padding:4px 10px;border:1px dashed #2b5cff;border-radius:6px;color:#9db4ff;text-decoration:none">⚡ Puente EGO</a> (una sola vez); (2) tocá "🔗 Puente reembolsos" en el panel; (3) en la ventana que se abre, tocá el favorito "⚡ Puente EGO". Esa ventana trae los reembolsos de Toolkit cada minuto y se los pasa al panel.</p>
   <h4>Alertas a Telegram</h4>
   <div class="two">
     <div><label>Bot token</label><input id="cTgTok" type="password" autocomplete="off" placeholder="123456:ABC…"></div>
@@ -435,31 +426,9 @@ async function pullOrders(win) {
     if (past || !j.meta?.has_next) break;
   }
 }
-const BRIDGE_ORIGIN = 'https://docs.easygoband.rocks';
-const BRIDGE_CODE = "(() => {\n  const TK = 'https://toolkit.easygoband.com/prod-v2';\n  if (location.hostname !== 'docs.easygoband.rocks') { document.title = 'Abr\u00ed el puente desde el panel'; return; }\n  if (window.__egoBridge) { window.opener && window.opener.postMessage({ type: 'ego-bridge-ready' }, '*'); return; } window.__egoBridge = true;\n  let K = null, since = null, until = null, off = 0, panel = null, timer = null, total = 0;\n  const show = (m, ok) => { document.body.innerHTML = '<div style=\"font:18px system-ui;padding:40px;background:' + (ok ? '#0e2a1a' : '#2a0e0e') + ';color:#fff;min-height:100vh\"><h2>Puente de reembolsos Easygoband<\/h2><p>' + m + '<\/p><p>No cierres esta pesta\u00f1a mientras dure el evento.<\/p><\/div>'; document.title = (ok ? '\u2713 ' : '\u2717 ') + 'Puente reembolsos'; };\n  async function run() {\n    clearTimeout(timer);\n    try {\n      const nuevos = [];\n      for (let i = 0; i < 80; i++) {\n        const r = await fetch(TK + '/transactions?limit=1000&offset=' + off + '&notified_since=' + encodeURIComponent(since), { headers: { 'x-api-key': K } });\n        if (!r.ok) throw new Error('HTTP ' + r.status);\n        const d = (await r.json()).transactions || [];\n        for (const t of d) if (t.type === 'ORDER_REFUND') nuevos.push(t);\n        off += d.length; if (d.length < 1000) break;\n        if (until && d[d.length - 1].moment > until) break;\n      }\n      total += nuevos.length;\n      panel.w.postMessage({ type: 'ego-bridge-refunds', refunds: nuevos, at: Date.now() }, panel.o);\n      show('Activo. ' + total + ' reembolsos enviados al panel \u00b7 \u00faltima consulta ' + new Date().toLocaleTimeString('es-AR', { hourCycle: 'h23' }), true);\n    } catch (e) {\n      panel.w.postMessage({ type: 'ego-bridge-error', error: e.message }, panel.o);\n      show('Error: ' + e.message + ' \u00b7 reintento en 1 minuto', false);\n    }\n    timer = setTimeout(run, 60000);\n  }\n  window.addEventListener('message', e => {\n    if (!e.data || e.data.type !== 'ego-bridge-config' || e.source !== window.opener) return;\n    panel = { w: e.source, o: e.origin === 'null' || !e.origin ? '*' : e.origin }; // panel abierto como archivo local: origen 'null'\n    if (K !== e.data.key || since !== e.data.since) { K = e.data.key; since = e.data.since; off = 0; total = 0; }\n    until = e.data.until || null;\n    run();\n  });\n  if (!window.opener) { show('Esta ventana tiene que abrirse con el bot\u00f3n \"Puente reembolsos\" del panel.', false); return; }\n  window.opener.postMessage({ type: 'ego-bridge-ready' }, '*');\n  show('Conectando con el panel\u2026', true);\n})();\n";
-function bridgeCfg() {
-  if (!st.bridgeWin || st.bridgeWin.closed || !st.win) return;
-  st.bridgeWin.postMessage({ type: 'ego-bridge-config', key: cfg.key, since: new Date(st.win.from).toISOString(), until: cfg.mode === 'live' ? null : new Date(st.win.to + 3600e3).toISOString() }, BRIDGE_ORIGIN);
-}
-function openBridge() {
-  if (!cfg.key) { openCfg(); return; }
-  if (st.bridgeWin && !st.bridgeWin.closed) { st.bridgeWin.focus(); bridgeCfg(); return; }
-  // pestaña normal (no popup): los popups de Chrome no muestran la barra de favoritos
-  st.bridgeWin = window.open(BRIDGE_ORIGIN + '/', 'egoBridge');
-  $('#refStatus').className = 'pill'; $('#refStatus').textContent = 'reembolsos: en la pestaña docs.easygoband.rocks tocá el favorito ⚡ Puente EGO';
-}
-window.addEventListener('message', e => {
-  if (e.origin !== BRIDGE_ORIGIN || !e.data) return;
-  if (e.data.type === 'ego-bridge-ready') { st.bridgeWin = e.source; $('#refStatus').textContent = 'reembolsos: puente conectado, bajando…'; bridgeCfg(); }
-  else if (e.data.type === 'ego-bridge-refunds') {
-    for (const t of e.data.refunds) if (!st.win || (Date.parse(t.moment) >= st.win.from && Date.parse(t.moment) < st.win.to)) st.refunds.set(t.id, t);
-    st.bridgeAt = e.data.at; st.refOk = true; st.refErr = ''; st.refSrc = 'puente'; recompute();
-  } else if (e.data.type === 'ego-bridge-error') { st.refOk = false; st.refErr = 'puente: ' + e.data.error; $('#refStatus').className = 'pill err'; $('#refStatus').textContent = 'reembolsos: ' + st.refErr; render(); }
-});
-const bridgeAlive = () => st.bridgeAt && Date.now() - st.bridgeAt < 3 * 60000 && st.bridgeWin && !st.bridgeWin.closed;
 async function pullRefunds(win) {
-  if (bridgeAlive()) return;
-  if (cfg.rfTok) return pullRefundsBackoffice(win);
+  // Reembolsos: Toolkit v2 a través del intermediario (toolkitUrl de config/{v}.json). Funciona igual en PC, tablet o teléfono.
+  if (!st.viaProxy) { st.refOk = false; st.refErr = 'abrí el panel con ?v=<local> para ver reembolsos'; return; }
   return pullRefundsToolkit(win);
 }
 async function eventId() {
@@ -536,7 +505,7 @@ async function start() {
   if (!cfg.key) { openCfg(); return; }
   stop(); st.running = true; st.orders.clear(); st.refunds.clear(); st.seen.clear(); st.rfSeq = 0;
   $('#btnStart').textContent = '■ Detener';
-  const win = jornada(cfg.mode === 'live' ? '' : cfg.date); st.win = win; st.bridgeAt = 0; bridgeCfg();
+  const win = jornada(cfg.mode === 'live' ? '' : cfg.date); st.win = win;
   $('#status').className = 'pill live'; $('#status').textContent = 'buscando inicio de jornada…';
   try { await loadOps(); st.seq = await findStartSeq(win.from); } catch (e) { $('#status').className = 'pill err'; $('#status').textContent = 'error: ' + e.message; st.running = false; $('#btnStart').textContent = '▶ Iniciar'; return; }
   st.opsTimer = setInterval(loadOps, 5 * 60000);
@@ -550,7 +519,7 @@ function stop() { st.running = false; clearTimeout(st.timer); clearInterval(st.o
 function render() {
   const r = st.res; if (!r) return; const k = r.kpis;
   $('#evName').textContent = cfg.name || 'Evento';
-  $('#refStatus').textContent = st.refOk === false ? 'reembolsos: sin acceso (' + st.refErr + ')' + (st.viaProxy ? '' : ' — usá 🔗 Puente') : st.refOk == null ? 'reembolsos: —' : `reembolsos: ${k.refunds} · ${money(k.refundAmt)}${st.refSrc === 'puente' ? ' (puente ' + hhmm(st.bridgeAt) + ')' : ''}`;
+  $('#refStatus').textContent = st.refOk === false ? 'reembolsos: sin acceso (' + st.refErr + ')' : st.refOk == null ? 'reembolsos: —' : `reembolsos: ${k.refunds} · ${money(k.refundAmt)}`;
   $('#refStatus').className = 'pill' + (st.refOk === false ? ' err' : '');
   $('#kpis').innerHTML = [
     ['Ventas', money(k.amt)], ['Pedidos', k.orders.toLocaleString('es-AR')], ['Operadores', k.ops], ['Último pedido', hhmm(k.last)],
@@ -662,7 +631,7 @@ function lines(el, xs, series, o = {}) {
   const x = i => L + (W - L - R) * (xs.length === 1 ? .5 : i / (xs.length - 1)), y = v => T + (H - T - B) * (1 - v / max);
   let g = '';
   for (let i = 0; i <= 4; i++) { const v = max * i / 4; g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${(o.fmt || kfmt)(v)}</text>`; }
-  const step = Math.ceil(xs.length / 12); xs.forEach((l, i) => { if (i % step === 0) g += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${l}</text>`; });
+  const step = Math.ceil(xs.length / Math.max(3, Math.min(12, Math.floor((W - L - R) / 60)))); xs.forEach((l, i) => { if (i % step === 0) g += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${l}</text>`; });
   series.forEach(s => { g += `<path d="${s.v.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1)).join('')}" fill="none" stroke="${s.c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; });
   g += `<line id="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--axis)" stroke-dasharray="3 3" visibility="hidden"/><g id="xd"></g><rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" style="cursor:crosshair"/>`;
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(o.aria || '')}">${g}</svg>`;
@@ -738,13 +707,13 @@ function openCfg() {
   const fromRepo = !!st.repo; $('#cKey').disabled = fromRepo; $('#cKeyNote').hidden = !fromRepo;
   if (fromRepo) $('#cKeyNote').textContent = `Tomada del repositorio: config/${VENUE}.json${st.repo.cached ? ' (copia guardada: el repositorio no respondió)' : ''}. Para cambiarla, editá ese archivo.`;
   $('#cName').value = cfg.name; $('#cKey').value = fromRepo ? '' : cfg.key; $('#cKey').placeholder = fromRepo ? '•••••• (del repositorio)' : ''; $('#cMode').value = cfg.mode; $('#cDate').value = cfg.date || jornada('').d; $('#cPoll').value = cfg.poll; $('#cExcl').value = cfg.excl;
-  $('#cRfUrl').value = cfg.rfUrl; $('#cEvId').value = cfg.evId; $('#cRfHdr').value = cfg.rfHdr; $('#cRfTok').value = cfg.rfTok; $('#cTgTok').value = cfg.tgTok; $('#cTgChat').value = cfg.tgChat; $('#cTgSev').value = cfg.tgSev; $('#cTgBeat').value = cfg.tgBeat;
+  $('#cTgTok').value = cfg.tgTok; $('#cTgChat').value = cfg.tgChat; $('#cTgSev').value = cfg.tgSev; $('#cTgBeat').value = cfg.tgBeat;
   $('#cThr').value = JSON.stringify(Object.assign({}, ControlEngine.DEF, cfg.thr), null, 1);
   $('#dCfg').showModal();
 }
 function readCfg() {
   let thr = {}; try { const t = JSON.parse($('#cThr').value); for (const k in t) if (t[k] !== ControlEngine.DEF[k]) thr[k] = t[k]; } catch { alertBox('Umbrales: JSON inválido, se mantienen los anteriores'); thr = cfg.thr; }
-  return { name: $('#cName').value.trim(), key: st.repo ? cfg.key : $('#cKey').value.trim(), mode: $('#cMode').value, date: $('#cDate').value, poll: +$('#cPoll').value || 20, excl: $('#cExcl').value, tgTok: $('#cTgTok').value.trim(), tgChat: $('#cTgChat').value.trim(), tgSev: $('#cTgSev').value, tgBeat: +$('#cTgBeat').value || 0, thr, rfUrl: $('#cRfUrl').value.trim(), evId: $('#cEvId').value.trim(), rfHdr: $('#cRfHdr').value.trim() || 'Authorization', rfTok: $('#cRfTok').value.trim() };
+  return { name: $('#cName').value.trim(), key: st.repo ? cfg.key : $('#cKey').value.trim(), mode: $('#cMode').value, date: $('#cDate').value, poll: +$('#cPoll').value || 20, excl: $('#cExcl').value, tgTok: $('#cTgTok').value.trim(), tgChat: $('#cTgChat').value.trim(), tgSev: $('#cTgSev').value, tgBeat: +$('#cTgBeat').value || 0, thr };
 }
 function alertBox(m) { $('#status').className = 'pill err'; $('#status').textContent = m; }
 $('#btnCfg').onclick = openCfg;
@@ -753,9 +722,6 @@ $('#btnCfgSave').onclick = () => { cfg = readCfg(); ls.set('cfg', cfg); $('#dCfg
 $('#btnTgTest').onclick = async () => { const c = readCfg(); const old = cfg; cfg = Object.assign({}, cfg, { tgTok: c.tgTok, tgChat: c.tgChat }); const ok = await tg(`🧪 Prueba del Control de Barras${c.name ? ' — ' + c.name : ''}`); cfg = old; $('#btnTgTest').textContent = ok ? '✓ Enviado' : '✗ Falló (revisá token y chat ID)'; };
 $('#btnStart').onclick = () => st.running ? stop() : start();
 $('#btnCsv').onclick = csv;
-$('#btnBridge').onclick = openBridge;
-$('#bmk').href = 'javascript:' + encodeURIComponent(BRIDGE_CODE);
-$('#bmk').onclick = e => e.preventDefault();
 document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['alertas', 'barras', 'operadores', 'graficos'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'graficos') renderCharts(); });
 ['#fRule', '#fSt'].forEach(s => $(s).onchange = renderAlerts); $('#gSt').onchange = renderCharts; $('#fQ').oninput = renderAlerts;
 $('#alerts').onclick = e => { const el = e.target.closest('.ca'); if (el) showAlert(st.res.alerts[+el.dataset.i]); };
@@ -780,12 +746,24 @@ async function loadVenueConfig() {
   if (!st.repo) { alertBox(`No se encontró config/${VENUE}.json en el repositorio`); return false; }
   cfg.key = st.repo.apiKey; if (st.repo.apiUrl) API = st.repo.apiUrl.replace(/\/$/, '');
   // con intermediario (toolkitUrl en el JSON) los reembolsos llegan directo: el puente deja de hacer falta
-  if (st.repo.toolkitUrl) { TK = st.repo.toolkitUrl.replace(/\/$/, ''); st.viaProxy = true; $('#btnBridge').hidden = true; }
+  if (st.repo.toolkitUrl) { TK = st.repo.toolkitUrl.replace(/\/$/, ''); st.viaProxy = true; }
   if (!cfg.name && st.repo.venueName) cfg.name = st.repo.venueName;
   if (st.repo.cached) { $('#status').className = 'pill err'; $('#status').textContent = 'config del repositorio offline · usando copia guardada'; }
   return true;
 }
+// ---- sin ?v=: elegir local (así siempre se usa el intermediario y los reembolsos funcionan en cualquier dispositivo)
+async function venuePicker() {
+  let list = ['jet', 'jones', 'lacity', 'lamagica', 'rocabruja', 'tokyo'];
+  try { const r = await fetch('https://api.github.com/repos/gofun-ar/pedidos/contents/config'); if (r.ok) list = (await r.json()).map(f => f.name.replace(/\.json$/, '')).filter(Boolean); } catch (e) {}
+  const names = await Promise.all(list.map(async v => { try { const c = await (await fetch(`${/^https?:/.test(location.protocol) ? '' : REPO_CONFIG_BASE.replace('config/', '')}config/${v}.json`)).json(); return [v, c.venueName || v]; } catch { return [v, v]; } }));
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;inset:0;background:var(--bg);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px';
+  box.innerHTML = `<div style="max-width:420px;width:100%"><h2 style="margin:0 0 6px">Control de Barras</h2><p class="mut" style="margin:0 0 16px">Elegí el local</p>` +
+    names.map(([v, n]) => `<a href="?v=${encodeURIComponent(v)}" style="display:block;padding:14px 16px;margin-bottom:8px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--tx);text-decoration:none;font-size:16px">${esc(n)}</a>`).join('') + `</div>`;
+  document.body.appendChild(box);
+}
 (async () => {
+  if (!VENUE) { venuePicker(); return; }
   await loadVenueConfig();
   $('#evName').textContent = cfg.name || VENUE || '—';
   document.title = 'Control de Barras — ' + (cfg.name || VENUE || 'Gofun');
