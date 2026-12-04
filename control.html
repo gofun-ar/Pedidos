@@ -37,6 +37,17 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 8px;b
 .ca{border:1px solid var(--line);border-left:3px solid var(--baja);border-radius:8px;background:var(--card);padding:8px 10px;margin-bottom:6px;cursor:pointer;font-size:13px}
 .ca.alta{border-left-color:var(--alta)}.ca.media{border-left-color:var(--media)}.ca.ok{border-left-color:var(--ok)}.ca.new{box-shadow:0 0 0 1px #2b5cff}
 .ca .h{display:flex;justify-content:space-between;gap:8px;color:var(--mut);font-size:11px;margin-bottom:2px}.ca .r{font-weight:600}.ca .m{color:var(--mut);margin-top:2px}
+/* en vivo */
+.lvgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.lv{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer}
+.lv.f0{border-left-color:var(--ok)}.lv.f1{border-left-color:var(--media)}.lv.new{box-shadow:0 0 0 2px #2b5cff}
+.lv .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.lv .ref{font-size:20px;font-weight:800}.lv .ago{font-size:12px;color:var(--mut);text-align:right}
+.lv .who{font-size:13px;color:var(--mut);margin:2px 0 6px}.lv .who b{color:var(--tx)}
+.lv ul{list-style:none;margin:0;padding:6px 0 0;border-top:1px dashed var(--line)}.lv li{font-size:16px;padding:2px 0;display:flex;gap:8px}.lv li .q{font-weight:800;color:#9db4ff;min-width:28px}
+.lv .tot{display:flex;justify-content:space-between;margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:13px}.lv .tot b{font-size:15px}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;margin:4px 4px 0 0;border:1px solid currentColor}
+.tag.inv{color:#b8a6ff}.tag.ref{color:var(--alta)}.tag.fix{color:var(--ok)}.tag.alta{color:var(--alta)}.tag.media{color:var(--media)}.tag.baja{color:var(--baja)}
+@media(max-width:600px){.lvgrid{grid-template-columns:1fr}#gStation{max-width:46vw}}
 /* gráficos */
 .viz{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--grid:#2a2f37;--axis:#8b929c}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:12px}
@@ -59,6 +70,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
 <header>
   <h1>Control de Barras</h1>
   <span class="pill" id="evName">—</span>
+  <select id="gStation" title="Filtra todas las pestañas por estación"><option value="">Todas las estaciones</option></select>
   <span class="pill" id="status">detenido</span>
   <span class="pill" id="refStatus" title="Reembolsos">reembolsos: —</span>
   <span style="flex:1"></span>
@@ -67,20 +79,27 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
   <button id="btnCfg">⚙</button>
 </header>
 <section class="kpis" id="kpis"></section>
-<nav><a data-t="alertas" class="on">Alertas</a><a data-t="barras">Barras</a><a data-t="operadores">Operadores</a><a data-t="graficos">Gráficos</a></nav>
+<nav><a data-t="alertas" class="on">Alertas</a><a data-t="envivo">En vivo</a><a data-t="barras">Barras</a><a data-t="operadores">Operadores</a><a data-t="graficos">Gráficos</a></nav>
 <main>
   <section id="t-alertas">
     <div class="row">
       <select id="fRule"><option value="">Todas las reglas</option></select>
-      <select id="fSt"><option value="">Todas las barras</option></select>
       <input id="fQ" placeholder="Buscar operador / texto">
     </div>
     <div id="alerts" class="cols"></div>
   </section>
+  <section id="t-envivo" hidden>
+    <div class="row">
+      <input id="lvQ" placeholder="Buscar operador, producto o #pedido">
+      <select id="lvF"><option value="">Todos los pedidos</option><option value="al">Solo con alertas</option><option value="inv">Solo con invitación</option><option value="ref">Solo reembolsados</option></select>
+      <span class="mut" id="lvInfo" style="font-size:12px"></span>
+    </div>
+    <div class="lvgrid" id="live"></div>
+  </section>
   <section id="t-barras" hidden><div class="grid" id="bars"></div></section>
   <section id="t-operadores" hidden><table id="opsT"></table></section>
   <section id="t-graficos" class="viz" hidden>
-    <div class="row"><select id="gSt"><option value="">Todas las barras</option></select><span class="mut" style="font-size:12px">El filtro aplica a los gráficos por operador. Tocá una barra del gráfico para ver el detalle del operador.</span></div>
+    <div class="row"><span class="mut" style="font-size:12px">Tocá una barra del gráfico para ver el detalle del operador. La estación se elige arriba.</span></div>
     <div class="charts">
       <div class="chart wide"><h3>Ventas por franja, por barra</h3><div class="sub">$ cobrados cada 30 minutos (hora Argentina) · tocá o pasá el mouse para ver el detalle</div><div class="legend" id="lgHour"></div><div id="cHour"></div></div>
       <div class="chart"><h3>Pedidos por hora activa, por operador</h3><div class="sub">Ritmo de cada operador en las horas que estuvo vendiendo · la línea marca la mediana</div><div class="scroll" id="cRate"></div></div>
@@ -521,19 +540,24 @@ function render() {
   $('#evName').textContent = cfg.name || 'Evento';
   $('#refStatus').textContent = st.refOk === false ? 'reembolsos: sin acceso (' + st.refErr + ')' : st.refOk == null ? 'reembolsos: —' : `reembolsos: ${k.refunds} · ${money(k.refundAmt)}`;
   $('#refStatus').className = 'pill' + (st.refOk === false ? ' err' : '');
+  const sts = r.stations.map(s => s.st).sort(); fill('#gStation', sts, 'Todas las estaciones');
+  const f = STF(), sx = f ? r.stations.find(s => s.st === f) : null, al = r.alerts.filter(a => !f || a.st === f);
+  const kk = f ? { amt: sx ? sx.amt : 0, orders: sx ? sx.n : 0, ops: sx ? sx.ops : 0, last: sx ? sx.last : null } : k;
+  const cnt = s => al.filter(a => a.sev === s).length;
   $('#kpis').innerHTML = [
-    ['Ventas', money(k.amt)], ['Pedidos', k.orders.toLocaleString('es-AR')], ['Operadores', k.ops], ['Último pedido', hhmm(k.last)],
-    ['Alertas altas', k.alta, 'alta'], ['Alertas medias', k.media, 'media'], ['Alertas bajas', k.baja, 'baja'], ['Solucionadas', k.solved, 'ok'],
-  ].map(([l, v, c]) => `<div class="kpi ${c || ''}"><b>${v}</b><span>${l}</span></div>`).join('');
+    ['Ventas' + (f ? ' · ' + f : ''), money(kk.amt)], ['Pedidos', kk.orders.toLocaleString('es-AR')], ['Operadores', kk.ops], ['Último pedido', hhmm(kk.last)],
+    ['Alertas altas', cnt('alta'), 'alta'], ['Alertas medias', cnt('media'), 'media'], ['Alertas bajas', cnt('baja'), 'baja'], ['Solucionadas', cnt('ok'), 'ok'],
+  ].map(([l, v, c]) => `<div class="kpi ${c || ''}"><b>${v}</b><span>${esc(l)}</span></div>`).join('');
   // filtros
-  const rules = [...new Set(r.alerts.map(a => a.rule))].sort(), sts = r.stations.map(s => s.st);
-  fill('#fRule', rules, 'Todas las reglas'); fill('#fSt', sts, 'Todas las barras');
-  renderAlerts(); renderBars(); renderOps(); fill('#gSt', sts, 'Todas las barras'); if (!$('#t-graficos').hidden) renderCharts();
+  const rules = [...new Set(al.map(a => a.rule))].sort();
+  fill('#fRule', rules, 'Todas las reglas');
+  renderAlerts(); renderBars(); renderOps(); if (!$('#t-graficos').hidden) renderCharts(); if (!$('#t-envivo').hidden) renderLive();
 }
+const STF = () => $('#gStation').value; // filtro global de estación
 function fill(sel, vals, first) { const el = $(sel), cur = el.value; el.innerHTML = `<option value="">${first}</option>` + vals.map(v => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join(''); }
 function renderAlerts() {
   const r = st.res; if (!r) return;
-  const fr = $('#fRule').value, fst = $('#fSt').value, q = $('#fQ').value.toLowerCase();
+  const fr = $('#fRule').value, fst = STF(), q = $('#fQ').value.toLowerCase();
   const list = r.alerts.filter(a => (!fr || a.rule === fr) && (!fst || a.st === fst) && (!q || (a.opName + ' ' + a.msg).toLowerCase().includes(q)));
   const idx = new Map(r.alerts.map((a, i) => [a, i]));
   const card = a => `<div class="ca ${a.sev}${st.seen.has(alertKey(a)) ? '' : ' new'}" data-i="${idx.get(a)}"><div class="h"><span>${hhmm(a.t)} · ${esc(a.st)}</span>${a.op ? `<span>${esc(a.opName)}</span>` : ''}</div><div class="r">${esc(a.rule)}</div><div class="m">${esc(a.msg)}</div></div>`;
@@ -545,7 +569,7 @@ function renderAlerts() {
 }
 function renderBars() {
   const r = st.res, now = cfg.mode === 'live' ? Date.now() : r.kpis.last, silence = (r.cfg.silenceMin || 15) * 60000;
-  $('#bars').innerHTML = r.stations.map(s => {
+  $('#bars').innerHTML = r.stations.filter(s => !STF() || s.st === STF()).map(s => {
     const al = r.alerts.filter(a => a.st === s.st), hi = al.some(a => a.sev === 'alta'), md = al.some(a => a.sev === 'media');
     const idle = now - s.last; const cls = hi || idle > silence * 2 ? 'bad' : (md || idle > silence ? 'warn' : '');
     return `<div class="bar ${cls}"><h3>${esc(s.st)}</h3>
@@ -557,11 +581,41 @@ function renderBars() {
 }
 const COLS = [['opName', 'Operador'], ['st', 'Barra'], ['score', 'Puntaje'], ['n', 'Pedidos'], ['amt', 'Ventas'], ['avgTicket', 'Ticket'], ['rate', 'Ped./h'], ['priceRel', 'Precio vs barra'], ['inv', 'Invit.'], ['refunds', 'Reemb.'], ['alerts', 'Alertas']];
 function renderOps() {
-  const r = st.res; const rows = [...r.ops].sort((a, b) => { const x = a[st.sort] ?? -1, y = b[st.sort] ?? -1; return (x > y ? 1 : x < y ? -1 : 0) * st.sortDir; });
+  const r = st.res; const rows = r.ops.filter(p => !STF() || p.st === STF()).sort((a, b) => { const x = a[st.sort] ?? -1, y = b[st.sort] ?? -1; return (x > y ? 1 : x < y ? -1 : 0) * st.sortDir; });
   $('#opsT').innerHTML = `<thead><tr>${COLS.map(([k, l]) => `<th data-k="${k}">${l}${st.sort === k ? (st.sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead><tbody>` + rows.map(p => {
     const dot = p.score >= 3 ? 'alta' : p.score >= 2 ? 'media' : '';
     return `<tr data-op="${esc(p.op)}" data-st="${esc(p.st)}" style="cursor:pointer"><td><span class="dot ${dot}"></span>${esc(p.opName)}${p.role ? ` <span class="mut">(${esc(p.role)})</span>` : ''}</td><td>${esc(p.st)}</td><td>${p.score}</td><td>${p.n}</td><td>${money(p.amt)}</td><td>${money(p.avgTicket)}</td><td>${(p.rate || 0).toFixed(0)}</td><td class="${p.priceRel != null && p.priceRel < (r.cfg.priceIdxThr || .8) ? 'low' : ''}">${p.priceRel != null ? Math.round(p.priceRel * 100) + '%' : '—'}</td><td>${p.inv}</td><td>${p.refunds ? p.refunds + ' · ' + money(p.refundAmt) : '0'}</td><td>${p.alerts}</td></tr>`;
   }).join('') + '</tbody>';
+}
+// ---- En vivo: pedidos como tarjetas para control presencial
+function renderLive() {
+  const r = st.res; if (!r) return;
+  const f = STF(), q = $('#lvQ').value.toLowerCase().trim(), mode = $('#lvF').value;
+  const now = cfg.mode === 'live' ? Date.now() : r.kpis.last;
+  // pedidos con alertas y reembolsados
+  const alBy = new Map(); for (const a of r.alerts) for (const id of a.ev || []) { (alBy.get(id) || alBy.set(id, []).get(id)).push(a); }
+  const byExt = new Map(); for (const o of st.orders.values()) for (const p of o.order_payments || []) byExt.set(p.external_id, o.id);
+  const refd = new Set(); for (const x of st.refunds.values()) { const id = x.original_transaction_id ? byExt.get(x.original_transaction_id) : x.order_id; if (id) refd.add(id); }
+  let os = [...st.orders.values()].map(ControlEngine.norm).filter(o => o.units > 0 || o.amt > 0);
+  if (f) os = os.filter(o => o.st === f);
+  if (mode === 'al') os = os.filter(o => alBy.has(o.id)); else if (mode === 'inv') os = os.filter(o => o.lines.some(l => l.inv)); else if (mode === 'ref') os = os.filter(o => refd.has(o.id));
+  if (q) os = os.filter(o => ((st.ops[o.op]?.n || '') + ' ' + o.lines.map(l => l.n).join(' ') + ' #' + o.ref).toLowerCase().includes(q));
+  os.sort((a, b) => b.t - a.t);
+  const last10 = os.filter(o => now - o.t <= 600000).length;
+  $('#lvInfo').textContent = `${os.length} pedidos · ${last10} en los últimos 10 min${cfg.mode === 'live' ? '' : ' (al cierre)'}`;
+  const seen = st.lvSeen || (st.lvSeen = new Set()); const first = !seen.size;
+  $('#live').innerHTML = os.slice(0, 150).map(o => {
+    const age = (now - o.t) / 60000, cls = age < 2 ? 'f0' : age < 5 ? 'f1' : '';
+    const als = alBy.get(o.id) || [], isNew = !first && !seen.has(o.id);
+    const tags = [o.lines.some(l => l.inv) ? `<span class="tag inv">Invitación${o.lines.find(l => l.invName)?.invName ? ' · ' + esc(o.lines.find(l => l.invName).invName) : ''}</span>` : '',
+      refd.has(o.id) ? '<span class="tag ref">Reembolsado</span>' : '',
+      ...als.map(a => `<span class="tag ${a.sev === 'ok' ? 'fix' : a.sev}">${esc(a.rule)}</span>`)].join('');
+    return `<div class="lv ${cls}${isNew ? ' new' : ''}" data-id="${esc(o.id)}"><div class="top"><span class="ref">#${esc(o.ref)}</span><span class="ago">${hhmm(o.t)}${cfg.mode === 'live' ? '<br>' + (age < 1 ? 'recién' : 'hace ' + Math.round(age) + '′') : ''}</span></div>
+      <div class="who">${esc(o.st)} · <b>${esc(st.ops[o.op]?.n || (o.op || '').slice(0, 8))}</b></div>
+      <ul>${o.lines.map(l => `<li><span class="q">${l.q}×</span><span>${esc(l.n)}</span></li>`).join('')}</ul>
+      <div class="tot"><span>pulsera ${esc((o.uid || '').slice(0, 6))}</span><b>${o.amt ? money(o.amt) : 'sin cargo'}</b></div>${tags ? '<div>' + tags + '</div>' : ''}</div>`;
+  }).join('') || '<p class="mut">Sin pedidos con estos filtros.</p>';
+  os.slice(0, 150).forEach(o => seen.add(o.id));
 }
 function orderHtml(o) {
   if (!o) return '';
@@ -649,7 +703,7 @@ function lines(el, xs, series, o = {}) {
 
 function renderCharts() {
   const r = st.res; if (!r) return;
-  const fst = $('#gSt').value, colors = stColor();
+  const fst = STF(), colors = stColor();
   // 1) ventas por hora por barra (hora ART)
   const hourOf = t => Math.floor((t - 3 * 3600e3) / 1800e3); // franjas de 30 min, hora ART
   const os = [...st.orders.values()].map(ControlEngine.norm);
@@ -722,8 +776,11 @@ $('#btnCfgSave').onclick = () => { cfg = readCfg(); ls.set('cfg', cfg); $('#dCfg
 $('#btnTgTest').onclick = async () => { const c = readCfg(); const old = cfg; cfg = Object.assign({}, cfg, { tgTok: c.tgTok, tgChat: c.tgChat }); const ok = await tg(`🧪 Prueba del Control de Barras${c.name ? ' — ' + c.name : ''}`); cfg = old; $('#btnTgTest').textContent = ok ? '✓ Enviado' : '✗ Falló (revisá token y chat ID)'; };
 $('#btnStart').onclick = () => st.running ? stop() : start();
 $('#btnCsv').onclick = csv;
-document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['alertas', 'barras', 'operadores', 'graficos'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'graficos') renderCharts(); });
-['#fRule', '#fSt'].forEach(s => $(s).onchange = renderAlerts); $('#gSt').onchange = renderCharts; $('#fQ').oninput = renderAlerts;
+document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['alertas', 'envivo', 'barras', 'operadores', 'graficos'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'graficos') renderCharts(); if (a.dataset.t === 'envivo') renderLive(); });
+$('#fRule').onchange = renderAlerts; $('#fQ').oninput = renderAlerts;
+$('#gStation').onchange = () => { $('#fRule').value = ''; render(); renderLive(); };
+$('#lvQ').oninput = renderLive; $('#lvF').onchange = renderLive;
+$('#live').onclick = e => { const el = e.target.closest('.lv'); if (!el) return; $('#evBody').innerHTML = '<h3 style="margin-top:0">Pedido</h3>' + orderHtml(st.orders.get(el.dataset.id)); $('#dEv').showModal(); };
 $('#alerts').onclick = e => { const el = e.target.closest('.ca'); if (el) showAlert(st.res.alerts[+el.dataset.i]); };
 $('#opsT').onclick = e => { const th = e.target.closest('th'); if (th) { const k = th.dataset.k; st.sortDir = st.sort === k ? -st.sortDir : -1; st.sort = k; renderOps(); return; } const tr = e.target.closest('tr[data-op]'); if (tr) showOp(tr.dataset.op, tr.dataset.st); };
 // ---- config del local desde el repositorio (mismo mecanismo que Gestión de Pedidos)
