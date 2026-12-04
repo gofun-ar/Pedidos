@@ -34,7 +34,7 @@
     dupOpMax: 3,             // duplicados del mismo operador para escalar
     dupSolvedWindowSec: 600, // par idéntico con reembolso dentro de este lapso = duplicado solucionado
     bucketMin: 30, roleShare: 0.8,
-    mixMinUnits: 40,         // unidades mínimas del operador para evaluar mix
+    mixMinUnits: 120,        // unidades mínimas del operador para evaluar mix (con menos, el mix es ruido de principio de noche)
     priceIdxThr: 0.80, priceIdxHigh: 0.70, // precio medio por unidad del operador / esperado en su barra y franja
     liftThr: 2.0, liftMinUnits: 15,
     rhythmThr: 0.5, rhythmMinHours: 1, rhythmMinOps: 3,
@@ -470,9 +470,7 @@ async function runVenue(env, venue, v, now) {
     const min = SEVN[conf.sev] || 3;
     const { results } = await env.DB.prepare('SELECT k FROM ctl_sent WHERE venue = ? AND jornada = ?').bind(venue, win.d).all();
     const sent = new Set(results.map(r => r.k));
-    // los duplicados esperan 10 min antes de avisar: si en ese lapso se reembolsan, pasan a "solucionado" y no se mandan
-    const holdDup = a => /uplicad/.test(a.rule) && now - a.t < (ControlEngine.DEF.dupSolvedWindowSec || 600) * 1000;
-    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)) && !holdDup(a));
+    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)));
     // un silencio que ya se avisó EN CURSO no se vuelve a mandar cuando la barra retoma: se marca sin enviar
     const echo = fresh.filter(a => a.rule === 'Barra en silencio' && !a.live && sent.has(alertKey(Object.assign({}, a, { live: true }))));
     fresh = fresh.filter(a => !echo.includes(a));
@@ -488,6 +486,12 @@ async function runVenue(env, venue, v, now) {
         if (await tgSend(env, conf.chat, `ℹ️ ${head}\nMonitoreo automático iniciado con la noche en curso: ${k.orders} pedidos, ${fresh.length} alertas previas (alta ${k.alta} · media ${k.media}). Las nuevas llegan acá; las anteriores están en el panel.${link}`)) { await markSent(fresh); s.sent += fresh.length; }
         res.enviadas = 0; res.previas = fresh.length; return res;
       }
+    }
+    // duplicado ya avisado que después se reembolsó: aviso de "solucionado" (una sola vez)
+    const fixed = out.alerts.filter(a => a.sev === 'ok' && a.rule === 'Posible duplicado' && sent.has(alertKey(a)) && !sent.has(alertKey(a) + '|ok'));
+    if (fixed.length) {
+      const txt = fixed.slice(0, 8).map(a => `✅ Solucionado · ${a.rule} · ${a.st}${a.op ? ' · ' + a.opName : ''}\n${a.msg}`).join('\n\n');
+      if (await tgSend(env, conf.chat, `${conf.name} — ${hhmmAR(now)}\n\n${txt}`)) await env.DB.batch(fixed.map(a => env.DB.prepare('INSERT OR IGNORE INTO ctl_sent (venue, jornada, k, t) VALUES (?, ?, ?, ?)').bind(venue, win.d, alertKey(a) + '|ok', now)));
     }
     if (fresh.length) {
       const lines = fresh.sort((a, b) => SEVN[b.sev] - SEVN[a.sev] || a.t - b.t).slice(0, 8).map(fmtAlert);
