@@ -24,7 +24,7 @@ const UPSTREAM = {
 // rutas de solo lectura permitidas, por API
 const ALLOW = {
   ego: [/^\/devices\/orders$/, /^\/devices\/operators$/, /^\/devices\/configuration$/],
-  tk: [/^\/transactions$/],
+  tk: [/^\/transactions$/, /^\/user\/[A-Za-z0-9-]+$/],   // /user/{id}: nombre del tag (skills de mesas)
 };
 
 const DEFAULT_ORIGINS = 'https://gofun-ar.github.io';
