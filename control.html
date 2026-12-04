@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control de Barras — Gofun</title>
+<style>
+:root{--bg:#0e1013;--card:#171a1f;--line:#262a31;--tx:#e8eaed;--mut:#8b929c;--alta:#ff4d4f;--media:#f5a524;--baja:#4c8dff;--ok:#2fbf71}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5;flex-wrap:wrap}
+h1{font-size:16px;margin:0 8px 0 0}.pill{padding:3px 10px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--mut)}
+.pill.live{color:var(--ok);border-color:var(--ok)}.pill.err{color:var(--alta);border-color:var(--alta)}
+button,select,input{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit}
+button{cursor:pointer}button.pri{background:#2b5cff;border-color:#2b5cff}button:hover{filter:brightness(1.15)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:12px 16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}.kpi b{display:block;font-size:22px}.kpi span{color:var(--mut);font-size:12px}
+.kpi.alta b{color:var(--alta)}.kpi.media b{color:var(--media)}.kpi.baja b{color:var(--baja)}.kpi.ok b{color:var(--ok)}
+nav{display:flex;gap:4px;padding:0 16px;border-bottom:1px solid var(--line)}nav a{padding:10px 14px;color:var(--mut);cursor:pointer;border-bottom:2px solid transparent}nav a.on{color:var(--tx);border-color:#2b5cff}
+main{padding:12px 16px}.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
+.al{display:grid;grid-template-columns:70px 54px 1fr;gap:10px;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--baja);border-radius:8px;background:var(--card);margin-bottom:6px;cursor:pointer}
+.al.ok{border-left-color:var(--ok);opacity:.85}.sev.ok{color:var(--ok)}.al.alta{border-left-color:var(--alta)}.al.media{border-left-color:var(--media)}.al .r{font-weight:600}.al .m{color:var(--mut)}.al.new{box-shadow:0 0 0 1px #2b5cff}
+.sev{font-size:11px;text-transform:uppercase;font-weight:700}.sev.alta{color:var(--alta)}.sev.media{color:var(--media)}.sev.baja{color:var(--baja)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.bar{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;border-top:4px solid var(--ok)}.bar.warn{border-top-color:var(--media)}.bar.bad{border-top-color:var(--alta)}
+.bar h3{margin:0 0 6px;font-size:15px}.bar .l{display:flex;justify-content:space-between;color:var(--mut);font-size:13px}.bar .l b{color:var(--tx)}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th{color:var(--mut);font-weight:500;cursor:pointer;position:sticky;top:52px;background:var(--bg)}td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--ok);margin-right:6px}.dot.media{background:var(--media)}.dot.alta{background:var(--alta)}
+.low{color:var(--alta)}.mut{color:var(--mut)}
+/* columnas de alertas */
+.cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:start}
+@media(max-width:1100px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:640px){.cols{grid-template-columns:1fr}}
+.col{background:#121418;border:1px solid var(--line);border-radius:10px;padding:8px;min-height:120px}
+.col h4{margin:2px 4px 8px;display:flex;justify-content:space-between;align-items:center;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+.col h4 .n{font-size:12px;padding:1px 8px;border-radius:99px;background:var(--card);color:var(--tx)}
+.col.alta h4{color:var(--alta)}.col.media h4{color:var(--media)}.col.baja h4{color:var(--baja)}.col.ok h4{color:var(--ok)}
+.col .list{max-height:calc(100vh - 290px);overflow:auto;padding-right:2px}
+.ca{border:1px solid var(--line);border-left:3px solid var(--baja);border-radius:8px;background:var(--card);padding:8px 10px;margin-bottom:6px;cursor:pointer;font-size:13px}
+.ca.alta{border-left-color:var(--alta)}.ca.media{border-left-color:var(--media)}.ca.ok{border-left-color:var(--ok)}.ca.new{box-shadow:0 0 0 1px #2b5cff}
+.ca .h{display:flex;justify-content:space-between;gap:8px;color:var(--mut);font-size:11px;margin-bottom:2px}.ca .r{font-weight:600}.ca .m{color:var(--mut);margin-top:2px}
+/* gráficos */
+.viz{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--grid:#2a2f37;--axis:#8b929c}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:12px}
+@media(max-width:600px){.charts{grid-template-columns:1fr}}
+.chart{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.chart.wide{grid-column:1/-1}.chart h3{margin:0;font-size:14px}.chart .sub{color:var(--mut);font-size:12px;margin:2px 0 8px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--mut);margin:0 0 6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.chart svg{display:block;width:100%;overflow:visible}.chart svg text{fill:var(--axis);font-size:11px;font-family:inherit}
+.chart svg .lbl{fill:var(--tx)}.chart svg .val{paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round}.chart svg .hit{fill:transparent;cursor:pointer}.chart svg .hit:hover{fill:#ffffff0d}
+.chart .scroll{max-height:560px;overflow:auto}
+#tip{position:fixed;pointer-events:none;background:#0b0d10;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;z-index:50;display:none;max-width:280px;box-shadow:0 6px 20px #0008}
+#tip b{display:block;margin-bottom:3px}#tip .rw{display:flex;justify-content:space-between;gap:14px}#tip i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+dialog{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:12px;max-width:760px;width:94vw;padding:18px}dialog::backdrop{background:#000a}
+dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dialog input,dialog select,dialog textarea{width:100%}textarea{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:8px;font:12px monospace;padding:8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ord{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0;font-size:13px}
+.note{font-size:12px;color:var(--mut);margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Control de Barras</h1>
+  <span class="pill" id="evName">—</span>
+  <span class="pill" id="status">detenido</span>
+  <span class="pill" id="refStatus" title="Reembolsos">reembolsos: —</span>
+  <span style="flex:1"></span>
+  <button class="pri" id="btnStart">▶ Iniciar</button>
+  <button id="btnBridge" title="Abre una ventana de docs.easygoband.rocks que trae los reembolsos de Toolkit">🔗 Puente reembolsos</button>
+  <button id="btnCsv">⬇ Cierre (CSV)</button>
+  <button id="btnCfg">⚙</button>
+</header>
+<section class="kpis" id="kpis"></section>
+<nav><a data-t="alertas" class="on">Alertas</a><a data-t="barras">Barras</a><a data-t="operadores">Operadores</a><a data-t="graficos">Gráficos</a></nav>
+<main>
+  <section id="t-alertas">
+    <div class="row">
+      <select id="fRule"><option value="">Todas las reglas</option></select>
+      <select id="fSt"><option value="">Todas las barras</option></select>
+      <input id="fQ" placeholder="Buscar operador / texto">
+    </div>
+    <div id="alerts" class="cols"></div>
+  </section>
+  <section id="t-barras" hidden><div class="grid" id="bars"></div></section>
+  <section id="t-operadores" hidden><table id="opsT"></table></section>
+  <section id="t-graficos" class="viz" hidden>
+    <div class="row"><select id="gSt"><option value="">Todas las barras</option></select><span class="mut" style="font-size:12px">El filtro aplica a los gráficos por operador. Tocá una barra del gráfico para ver el detalle del operador.</span></div>
+    <div class="charts">
+      <div class="chart wide"><h3>Ventas por franja, por barra</h3><div class="sub">$ cobrados cada 30 minutos (hora Argentina) · pasá el mouse para ver el detalle</div><div class="legend" id="lgHour"></div><div id="cHour"></div></div>
+      <div class="chart"><h3>Pedidos por hora activa, por operador</h3><div class="sub">Ritmo de cada operador en las horas que estuvo vendiendo · la línea marca la mediana</div><div class="scroll" id="cRate"></div></div>
+      <div class="chart"><h3>Alertas por operador</h3><div class="sub">Sin contar las solucionadas · ordenado por puntaje</div><div class="legend" id="lgAl"></div><div class="scroll" id="cAl"></div></div>
+      <div class="chart"><h3>Reembolsos sobre ventas de cada operador</h3><div class="sub">Cantidad de ventas reembolsadas · las correcciones son reembolso + nuevo cobro</div><div class="legend" id="lgRf"></div><div class="scroll" id="cRf"></div></div>
+      <div class="chart"><h3>Precio por unidad vs su barra</h3><div class="sub">100% = lo esperado para su barra en las mismas franjas · abajo de la línea punteada dispara "Mix barato"</div><div class="scroll" id="cMix"></div></div>
+      <div class="chart"><h3>Ticket promedio por operador</h3><div class="sub">$ por pedido · la línea marca la mediana</div><div class="scroll" id="cTk"></div></div>
+      <div class="chart"><h3>Invitaciones por operador</h3><div class="sub">Unidades entregadas con invitación/token</div><div class="scroll" id="cInv"></div></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dCfg">
+  <h3 style="margin-top:0">Configuración</h3>
+  <label>Nombre del evento / local</label><input id="cName" placeholder="La Mágica">
+  <label>API key (Toolkit, x-api-key)</label><input id="cKey" type="password" autocomplete="off"><p class="note" id="cKeyNote" hidden></p>
+  <div class="two">
+    <div><label>Modo</label><select id="cMode"><option value="live">En vivo (desde inicio de jornada)</option><option value="replay">Revisar noche pasada</option></select></div>
+    <div><label>Fecha de la jornada (8 a 8 hs)</label><input id="cDate" type="date"></div>
+  </div>
+  <div class="two">
+    <div><label>Consulta cada (segundos)</label><input id="cPoll" type="number" min="5" value="20"></div>
+    <div><label>Excluir estaciones (coma)</label><input id="cExcl" placeholder="Oficina, Boletería"></div>
+  </div>
+  <h4>Reembolsos (backoffice Gofun)</h4>
+  <label>URL ({event} se reemplaza por el ID del evento)</label><input id="cRfUrl">
+  <div class="two">
+    <div><label>ID del evento (vacío = lo toma de la configuración del dispositivo)</label><input id="cEvId" placeholder="329"></div>
+    <div><label>Header de autenticación</label><input id="cRfHdr" placeholder="Authorization"></div>
+  </div>
+  <label>Valor del header (ej. Bearer eyJ…)</label><input id="cRfTok" type="password" autocomplete="off">
+  <p class="note">Si queda vacío, se usa el <b>puente</b>: (1) arrastrá este botón a la barra de favoritos → <a id="bmk" style="padding:4px 10px;border:1px dashed #2b5cff;border-radius:6px;color:#9db4ff;text-decoration:none">⚡ Puente EGO</a> (una sola vez); (2) tocá "🔗 Puente reembolsos" en el panel; (3) en la ventana que se abre, tocá el favorito "⚡ Puente EGO". Esa ventana trae los reembolsos de Toolkit cada minuto y se los pasa al panel.</p>
+  <h4>Alertas a Telegram</h4>
+  <div class="two">
+    <div><label>Bot token</label><input id="cTgTok" type="password" autocomplete="off" placeholder="123456:ABC…"></div>
+    <div><label>Chat ID (tu usuario o grupo)</label><input id="cTgChat" placeholder="-100… o 12345…"></div>
+  </div>
+  <div class="two">
+    <div><label>Enviar desde severidad</label><select id="cTgSev"><option value="alta">Solo alta</option><option value="media">Media y alta</option></select></div>
+    <div><label>"Sigo vivo" cada (min, 0 = no)</label><input id="cTgBeat" type="number" min="0" value="60"></div>
+  </div>
+  <button id="btnTgTest" style="margin-top:8px">Probar Telegram</button>
+  <h4>Umbrales (avanzado)</h4>
+  <textarea id="cThr" rows="8"></textarea>
+  <p class="note">La configuración queda guardada solo en este navegador. La API key y el token de Telegram no se suben a ningún lado.</p>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="btnCfgCancel">Cancelar</button><button class="pri" id="btnCfgSave">Guardar</button></div>
+</dialog>
+<div id="tip"></div>
+<dialog id="dEv"><div id="evBody"></div><div class="row" style="justify-content:flex-end"><button onclick="this.closest('dialog').close()">Cerrar</button></div></dialog>
+
+<script>
+// Motor de reglas — Control de barras (Easygoband). Sin dependencias.
+// analyze(rawOrders, rawRefunds, opsMap, cfg) -> {alerts, ops, stations, kpis}
+(function (root) {
+  const DEF = {
+    silenceMin: 15,          // minutos sin ventas en una barra activa
+    silenceMinOthers: 20,    // ventas del resto del evento en ese hueco para que cuente
+    silenceExpMedia: 10, silenceExpAlta: 25, // pedidos que la barra 'debería' haber hecho en el hueco, según su ritmo de la hora previa
+    dupWindowSec: 15,        // misma pulsera + mismo pedido + misma barra (doble cobro / doble pasada)
+    dupOpMax: 3,             // duplicados del mismo operador para escalar
+    dupSolvedWindowSec: 600, // par idéntico con reembolso dentro de este lapso = duplicado solucionado
+    bucketMin: 30, roleShare: 0.8,
+    mixMinUnits: 40,         // unidades mínimas del operador para evaluar mix
+    priceIdxThr: 0.80, priceIdxHigh: 0.70, // precio medio por unidad del operador / esperado en su barra y franja
+    liftThr: 2.0, liftMinUnits: 15,
+    rhythmThr: 0.5, rhythmMinHours: 1, rhythmMinOps: 3,
+    invLiftThr: 3, invMinUnits: 10,
+    refundFixMin: 10,        // reembolso seguido de un nuevo cobro a la misma pulsera en la misma barra = corrección
+    refundLateMin: 30, refundOpMax: 15, refundSellerMax: 4, // reembolsos hechos por un supervisor / ventas reembolsadas de un mismo bartender
+    pinWindowSec: 120,
+    regularMinOrders: 8, regularShare: 0.9,
+    overrideMinObs: 10,
+    gapBreakMin: 20,
+  };
+  const SEV = { alta: 3, media: 2, baja: 1, ok: 0 };
+  const isCard = n => /tarjeta|pulsera|cashless/i.test(n || '');
+
+  function norm(o) {
+    const pays = o.order_payments || [];
+    const lines = (o.order_lines || []).filter(l => !l.parent_order_line_id && !isCard(l.name)).map(l => ({
+      id: l.item_id, n: l.name, q: l.quantity || 1, p: l.price || 0,
+      // invitation.quantity viene en $ de token (no unidades): si hay invitación, toda la línea es invitada
+      inv: (l.order_line_invitations || []).length ? (l.quantity || 1) : 0,
+      invVal: (l.order_line_invitations || []).reduce((a, i) => a + (i.quantity || 0), 0),
+      invName: (l.order_line_invitations || [])[0]?.invitation_name || null,
+    }));
+    return {
+      id: o.id, ref: o.reference, seq: o.sequence, t: Date.parse(o.created_at),
+      st: o.station?.name || '?', stId: o.station?.id, op: o.operator_id, dev: o.device_id,
+      uid: pays[0]?.user_id || null, ext: pays.map(p => p.external_id),
+      amt: pays.reduce((a, p) => a + (p.amount || 0), 0), lines,
+      units: lines.reduce((a, l) => a + l.q, 0),
+      sig: lines.map(l => l.id + 'x' + l.q).sort().join('|'),
+    };
+  }
+  const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const hhmm = t => new Date(t - 3 * 3600e3).toISOString().slice(11, 16);
+  const money = v => '$' + Math.round(v).toLocaleString('es-AR');
+
+  function analyze(rawOrders, rawRefunds, opsMap, cfg) {
+    cfg = Object.assign({}, DEF, cfg || {});
+    const opName = id => { const v = opsMap && opsMap[id]; return (typeof v === 'string' ? v : v && v.n) || (id ? id.slice(0, 8) : '—'); };
+    const orders = rawOrders.map(norm).filter(o => o.units > 0 || o.amt > 0).sort((a, b) => a.t - b.t);
+    const byExt = new Map(); orders.forEach(o => o.ext.forEach(e => byExt.set(e, o)));
+    const alerts = [];
+    const add = (sev, rule, o, msg, ev, extra) => alerts.push(Object.assign({ sev, rule, t: o.t, st: o.st, op: o.op, opName: opName(o.op), msg, ev: ev || [] }, extra || {}));
+
+    // ---- agregados por barra y operador
+    const S = {}, O = {};
+    for (const o of orders) {
+      const s = S[o.st] || (S[o.st] = { st: o.st, n: 0, amt: 0, units: 0, rev: 0, inv: 0, prod: {}, ops: new Set(), ts: [] });
+      const k = o.st + '|' + o.op;
+      const p = O[k] || (O[k] = { key: k, st: o.st, op: o.op, opName: opName(o.op), n: 0, amt: 0, units: 0, rev: 0, inv: 0, prod: {}, ts: [], devs: new Set(), alerts: 0, score: 0, refunds: 0, refundAmt: 0, refundsFix: 0 });
+      s.n++; p.n++; s.amt += o.amt; p.amt += o.amt; s.ops.add(o.op); s.ts.push(o.t); p.ts.push(o.t); p.devs.add(o.dev);
+      for (const l of o.lines) {
+        const paidQ = Math.max(0, l.q - l.inv);
+        s.units += l.q; p.units += l.q; s.inv += l.inv; p.inv += l.inv;
+        s.rev += paidQ * l.p; p.rev += paidQ * l.p;
+        s.prod[l.n] = (s.prod[l.n] || 0) + l.q; p.prod[l.n] = (p.prod[l.n] || 0) + l.q;
+      }
+    }
+
+    // ---- 1. precio distinto al de lista (override) y pedidos en $0 sin invitación
+    const priceObs = {};
+    for (const o of orders) for (const l of o.lines) if (!l.inv) { const m = priceObs[l.id] || (priceObs[l.id] = {}); m[l.p] = (m[l.p] || 0) + 1; }
+    const listPrice = {};
+    for (const id in priceObs) { const e = Object.entries(priceObs[id]); const tot = e.reduce((a, x) => a + x[1], 0); if (tot >= cfg.overrideMinObs) listPrice[id] = +e.sort((a, b) => b[1] - a[1])[0][0]; }
+    for (const o of orders) {
+      for (const l of o.lines) {
+        const lp = listPrice[l.id];
+        if (!l.inv && lp != null && l.p < lp) add(l.p === 0 ? 'alta' : 'media', 'Precio bajo lista', o, `${l.q}× ${l.n} cobrado a ${money(l.p)} (lista ${money(lp)}) · pedido #${o.ref}`, [o.id]);
+      }
+      if (o.amt === 0 && o.lines.every(l => !l.inv) && o.units > 0) add('alta', 'Pedido en $0', o, `Pedido #${o.ref} sin cobro ni invitación: ${o.lines.map(l => l.q + '× ' + l.n).join(', ')}`, [o.id]);
+    }
+
+    // Acepta dos formatos: backoffice Gofun (/backoffice/events/{id}/order-refunds: order_id, operator_id, created_at)
+    // y Toolkit v2 (/transactions tipo ORDER_REFUND: original_transaction_id, operator, moment, amount en centavos).
+    const byId = new Map(orders.map(o => [o.id, o]));
+    const refunds = (rawRefunds || []).map(r => {
+      if (r.order_id !== undefined || r.operator_id !== undefined) {
+        const orig = byId.get(r.order_id) || null;
+        const amt = r.amount != null ? r.amount : (r.order_payments || r.payments || []).reduce((a, p) => a + (p.amount || 0), 0) || (orig ? orig.amt : 0);
+        return { id: r.id, t: Date.parse(r.created_at), amt, op: r.operator_id, uid: r.user_id || null, orig };
+      }
+      if (r.type === 'ORDER_REFUND') return { id: r.id, t: Date.parse(r.moment), amt: (r.amount || 0) / 100, op: r.operator, uid: r.user_id, orig: byExt.get(r.original_transaction_id) || null };
+      return null;
+    }).filter(Boolean).sort((a, b) => a.t - b.t);
+    const refundedIds = new Set(refunds.filter(r => r.orig).map(r => r.orig.id)), refundedIdsAll = refundedIds;
+
+    // ---- 2. duplicados (si alguno de los dos pedidos tiene reembolso, queda como solucionado)
+    const lastBy = new Map(), dupBy = {};
+    for (const o of orders) {
+      if (!o.uid || !o.amt) continue;
+      const k = o.uid + '|' + o.op + '|' + o.st + '|' + o.sig + '|' + o.amt; // duplicado = mismo operador + misma pulsera
+      const prev = lastBy.get(k);
+      const gapS = prev ? (o.t - prev.t) / 1000 : Infinity;
+      const solved = !!prev && (refundedIds.has(o.id) || refundedIds.has(prev.id));
+      // fuera de la ventana corta solo se muestra si ya fue corregido con reembolso (doble cobro detectado tarde)
+      if (prev && (gapS <= cfg.dupWindowSec || (solved && gapS <= cfg.dupSolvedWindowSec))) {
+        add(solved ? 'ok' : 'baja', 'Posible duplicado', o, `Misma pulsera, mismo pedido (${money(o.amt)}) dos veces en ${Math.round((o.t - prev.t) / 1000)}s · #${prev.ref} y #${o.ref}${solved ? ' · SOLUCIONADO: uno de los dos fue reembolsado' : ''}`, [prev.id, o.id], { solved });
+        if (!solved) (dupBy[o.op] = dupBy[o.op] || []).push(o);
+      }
+      lastBy.set(k, o);
+    }
+    for (const op in dupBy) if (dupBy[op].length >= cfg.dupOpMax) { const os = dupBy[op], l = os[os.length - 1]; add('media', 'Duplicados repetidos', l, `${os.length} cobros duplicados en la noche por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id)); }
+
+    // ---- 3. silencios por barra
+    const allTs = orders.map(o => o.t);
+    // pedidos esperados en un hueco = ventas de la barra en la hora previa × minutos del hueco / 60
+    const expected = (ts, i, gapMin) => { let c = 0; for (let j = i; j >= 0 && ts[i] - ts[j] <= 3600e3; j--) c++; return c * gapMin / 60; };
+    const countBetween = (a, b) => { let lo = 0, hi = allTs.length; while (lo < hi) { const m = (lo + hi) >> 1; allTs[m] <= a ? lo = m + 1 : hi = m; } let c = 0; for (let i = lo; i < allTs.length && allTs[i] < b; i++) c++; return c; };
+    for (const st in S) {
+      const ts = S[st].ts; if (ts.length < 30) continue;
+      for (let i = 1; i < ts.length; i++) {
+        const gap = (ts[i] - ts[i - 1]) / 60000;
+        if (gap >= cfg.silenceMin) {
+          const others = countBetween(ts[i - 1], ts[i]), exp = expected(ts, i - 1, gap);
+          if (others >= cfg.silenceMinOthers && exp >= cfg.silenceExpMedia) {
+            const fake = { t: ts[i - 1], st, op: null };
+            add(exp >= cfg.silenceExpAlta ? 'alta' : 'media', 'Barra en silencio', fake, `${st} sin ventas ${Math.round(gap)} min (${hhmm(ts[i - 1])}–${hhmm(ts[i])}); a su ritmo previo debería haber hecho ~${Math.round(exp)} pedidos. El resto vendió ${others}`, [], { tEnd: ts[i] });
+          }
+        }
+      }
+    }
+
+    // silencio en curso (modo en vivo): la barra no vende desde hace X min y el resto sí
+    if (cfg.now) for (const st in S) {
+      const ts = S[st].ts; if (ts.length < 30) continue;
+      const last = ts[ts.length - 1], gap = (cfg.now - last) / 60000;
+      if (gap >= cfg.silenceMin) { const others = countBetween(last, cfg.now), exp = expected(ts, ts.length - 1, gap); if (others >= cfg.silenceMinOthers && exp >= cfg.silenceExpMedia) add(exp >= cfg.silenceExpAlta ? 'alta' : 'media', 'Barra en silencio', { t: last, st, op: null }, `${st} sin ventas hace ${Math.round(gap)} min (última ${hhmm(last)}); a su ritmo previo debería llevar ~${Math.round(exp)} pedidos. EN CURSO`, [], { live: true }); }
+    }
+
+    // ---- 4. horas activas y ritmo
+    const activeH = ts => { let h = 0; for (let i = 1; i < ts.length; i++) { const g = ts[i] - ts[i - 1]; if (g < cfg.gapBreakMin * 60000) h += g; } return h / 3600e3; };
+    for (const k in O) { const p = O[k]; p.hours = activeH(p.ts); p.rate = p.hours > 0 ? p.n / p.hours : 0; p.avgTicket = p.n ? p.amt / p.n : 0; p.priceIdx = p.units ? p.rev / Math.max(1, p.units - p.inv) : 0; }
+    for (const st in S) {
+      const s = S[st]; const peers = Object.values(O).filter(p => p.st === st && p.hours >= cfg.rhythmMinHours);
+      s.medRate = median(peers.map(p => p.rate)); s.priceIdx = s.units ? s.rev / Math.max(1, s.units - s.inv) : 0;
+      s.medTicket = median(Object.values(O).filter(p => p.st === st && p.n >= 10).map(p => p.avgTicket));
+      if (peers.length >= cfg.rhythmMinOps) for (const p of peers) if (p.rate < s.medRate * cfg.rhythmThr)
+        add('baja', 'Ritmo bajo', { t: p.ts[p.ts.length - 1], st, op: p.op }, `${p.n} pedidos en ${p.hours.toFixed(1)} h activas (${p.rate.toFixed(0)}/h) vs mediana de la barra ${s.medRate.toFixed(0)}/h`, []);
+    }
+
+    // ---- 5. mix de productos vs su barra, en la misma franja horaria
+    // Esperado = precio por unidad del resto de la barra en cada franja, ponderado por las unidades del operador en esa franja.
+    const B = cfg.bucketMin * 60000, SB = {}, OB = {};
+    for (const o of orders) {
+      const b = Math.floor(o.t / B), ks = o.st + '|' + b, ko = o.st + '|' + o.op + '|' + b;
+      const s = SB[ks] || (SB[ks] = { rev: 0, u: 0 }), p = OB[ko] || (OB[ko] = { rev: 0, u: 0, st: o.st, op: o.op, b });
+      for (const l of o.lines) if (!l.inv) { s.rev += l.q * l.p; s.u += l.q; p.rev += l.q * l.p; p.u += l.q; }
+    }
+    const expRev = {}, expU = {};
+    for (const ko in OB) { const x = OB[ko], s = SB[x.st + '|' + x.b], ru = s.u - x.u; if (ru < 10 || !x.u) continue; const k = x.st + '|' + x.op; expRev[k] = (expRev[k] || 0) + x.u * (s.rev - x.rev) / ru; expU[k] = (expU[k] || 0) + x.u; }
+    for (const k in O) {
+      const p = O[k], s = S[p.st];
+      if (p.units < cfg.mixMinUnits || s.ops.size < 2 || !expU[k]) continue;
+      const topShare = Math.max(...Object.values(p.prod)) / p.units;
+      if (topShare >= cfg.roleShare) { p.role = Object.entries(p.prod).sort((a, b) => b[1] - a[1])[0][0]; continue; } // rol especial (solo fraperas, solo tarjetas…)
+      const exp = expRev[k] / expU[k]; p.expIdx = exp; p.priceRel = exp ? p.priceIdx / exp : 1;
+    }
+    for (const k in O) {
+      const p = O[k], s = S[p.st];
+      if (p.priceRel != null && p.priceRel < cfg.priceIdxThr) add(p.priceRel < cfg.priceIdxHigh ? 'media' : 'baja', 'Mix barato', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `Precio medio por unidad ${money(p.priceIdx)} vs ${money(p.expIdx)} esperado en ${p.st} para las mismas franjas horarias (${Math.round(p.priceRel * 100)}%)`, []);
+      if (p.units < cfg.mixMinUnits || s.ops.size < 2 || p.role) continue;
+      const restU = s.units - p.units; if (restU < cfg.mixMinUnits) continue;
+      for (const prod in p.prod) {
+        const u = p.prod[prod]; if (u < cfg.liftMinUnits) continue;
+        const share = u / p.units, rest = ((s.prod[prod] || 0) - u) / restU;
+        const lift = rest > 0 ? share / rest : Infinity;
+        if (lift >= cfg.liftThr && share >= 0.1) add('baja', 'Producto sobre-representado', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `${prod}: ${Math.round(share * 100)}% de sus unidades vs ${Math.round(rest * 100)}% en el resto de ${p.st} (×${isFinite(lift) ? lift.toFixed(1) : '∞'})`, []);
+      }
+    }
+
+    // ---- 6. invitaciones concentradas
+    for (const k in O) {
+      const p = O[k], s = S[p.st]; if (p.inv < cfg.invMinUnits) continue;
+      const restInvShare = (s.inv - p.inv) / Math.max(1, s.units - p.units);
+      const share = p.inv / p.units; const lift = restInvShare > 0 ? share / restInvShare : Infinity;
+      if (lift >= cfg.invLiftThr) add('media', 'Invitaciones concentradas', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `${p.inv} unidades con invitación (${Math.round(share * 100)}% de sus unidades) vs ${(restInvShare * 100).toFixed(1)}% en el resto de ${p.st}`, []);
+    }
+
+    // ---- 7. reembolsos
+    const refBy = {}, uidIdx = {};
+    for (const o of orders) if (o.uid) (uidIdx[o.uid] = uidIdx[o.uid] || []).push(o);
+    for (const r of refunds) {
+      const o = r.orig; const st = o ? o.st : '?';
+      (refBy[r.op] = refBy[r.op] || []).push(r);
+      if (o) { const p = O[o.st + '|' + o.op]; if (p) { p.refunds++; p.refundAmt += r.amt; } }
+      const late = o ? (r.t - o.t) / 60000 : null;
+      let sev = 'baja', why = [];
+      if (o && o.op === r.op) { sev = 'alta'; why.push('lo hizo el mismo operador que cobró'); }
+      if (late != null && late > cfg.refundLateMin) { sev = sev === 'alta' ? 'alta' : 'media'; why.push(`${Math.round(late)} min después de la venta`); }
+      if (sev === 'baja' && o && o.uid) {
+        const cands = (uidIdx[o.uid] || []).filter(x => x.id !== o.id && x.st === o.st && x.t > o.t && x.t <= r.t + cfg.refundFixMin * 60000 && !refundedIdsAll.has(x.id));
+        // preferir el cobro posterior al reembolso y del mismo bartender
+        const fix = cands.sort((x, y) => ((y.t >= r.t) - (x.t >= r.t)) || ((y.op === o.op) - (x.op === o.op)) || (x.t - y.t))[0];
+        if (fix) { sev = 'ok'; r.fix = true; const pp = O[o.st + '|' + o.op]; if (pp) pp.refundsFix = (pp.refundsFix || 0) + 1; why.push(`CORRECCIÓN: se volvió a cobrar #${fix.ref} (${fix.lines.map(l => l.q + '× ' + l.n).join(', ')}, ${money(fix.amt)})`); }
+      }
+      add(sev, r.fix ? 'Reembolso por corrección' : 'Reembolso', { t: r.t, st, op: r.op }, `${money(r.amt)} reembolsado por ${opName(r.op)}${o ? ` · pedido #${o.ref} de ${opName(o.op)} (${o.lines.map(l => l.q + '× ' + l.n).join(', ')})` : ''}${why.length ? ' · ' + why.join(', ') : ''}`, o ? [o.id] : [], { refund: r.amt });
+    }
+    for (const op in refBy) if (refBy[op].length > cfg.refundOpMax) { const rs = refBy[op]; add('baja', 'Muchos reembolsos hechos', { t: rs[rs.length - 1].t, st: rs[rs.length - 1].orig?.st || '?', op }, `Hizo ${rs.length} reembolsos por ${money(rs.reduce((a, r) => a + r.amt, 0))}`, []); }
+    // ventas reembolsadas por bartender (todas sus barras)
+    const bySeller = {};
+    for (const r of refunds) if (r.orig && !r.fix) (bySeller[r.orig.op] = bySeller[r.orig.op] || []).push(r); // las correcciones no cuentan
+    for (const op in bySeller) if (bySeller[op].length >= cfg.refundSellerMax) { const rs = bySeller[op], o = rs[rs.length - 1].orig; add('media', 'Ventas reembolsadas', o, `${rs.length} ventas suyas fueron reembolsadas por ${money(rs.reduce((a, r) => a + r.amt, 0))}`, rs.map(r => r.orig.id)); }
+
+    // ---- 8. PIN compartido: mismo operador en dos dispositivos a la vez
+    const byOp = {};
+    for (const o of orders) (byOp[o.op] = byOp[o.op] || []).push(o);
+    for (const op in byOp) {
+      const os = byOp[op]; let flagged = 0;
+      for (let i = 1; i < os.length && flagged < 3; i++) if (os[i].dev !== os[i - 1].dev && os[i].t - os[i - 1].t < cfg.pinWindowSec * 1000 && os[i].st !== os[i - 1].st) {
+        add('media', 'Operador en 2 lugares', os[i], `Vendió en ${os[i - 1].st} (${hhmm(os[i - 1].t)}) y en ${os[i].st} (${hhmm(os[i].t)}) con ${Math.round((os[i].t - os[i - 1].t) / 1000)}s de diferencia, desde dispositivos distintos — ¿PIN compartido?`, [os[i - 1].id, os[i].id]); flagged++;
+      }
+    }
+
+    // ---- 9. pulsera recurrente con un mismo operador
+    const byUid = {};
+    for (const o of orders) if (o.uid) (byUid[o.uid] = byUid[o.uid] || []).push(o);
+    for (const uid in byUid) {
+      const os = byUid[uid]; if (os.length < cfg.regularMinOrders) continue;
+      const c = {}; os.forEach(o => c[o.op] = (c[o.op] || 0) + 1);
+      const [top, n] = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
+      if (n / os.length >= cfg.regularShare) { const last = os[os.length - 1]; add('baja', 'Pulsera recurrente', { t: last.t, st: last.st, op: top }, `Una misma pulsera (${uid.slice(0, 8)}) compró ${n} de ${os.length} veces a este operador, por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id).slice(0, 20), { uid }); }
+    }
+
+    // ---- puntaje por operador
+    for (const a of alerts) { const p = O[a.st + '|' + a.op] || Object.values(O).find(x => x.op === a.op); if (p) { p.alerts++; p.score += SEV[a.sev]; } }
+    const ops = Object.values(O).map(p => Object.assign({}, p, { ts: undefined, devs: p.devs.size, prod: undefined, top: Object.entries(p.prod).sort((a, b) => b[1] - a[1]).slice(0, 3) })).sort((a, b) => b.score - a.score || b.amt - a.amt);
+    const stations = Object.values(S).map(s => ({ st: s.st, n: s.n, amt: s.amt, units: s.units, inv: s.inv, ops: s.ops.size, medRate: s.medRate, medTicket: s.medTicket, priceIdx: s.priceIdx, last: s.ts[s.ts.length - 1], first: s.ts[0] })).sort((a, b) => b.amt - a.amt);
+    alerts.sort((a, b) => SEV[b.sev] - SEV[a.sev] || b.t - a.t);
+    const kpis = { orders: orders.length, amt: orders.reduce((a, o) => a + o.amt, 0), refunds: refunds.length, refundAmt: refunds.reduce((a, r) => a + r.amt, 0), ops: ops.length, alta: alerts.filter(a => a.sev === 'alta').length, media: alerts.filter(a => a.sev === 'media').length, baja: alerts.filter(a => a.sev === 'baja').length, solved: alerts.filter(a => a.sev === 'ok').length, first: orders[0]?.t, last: orders[orders.length - 1]?.t };
+    return { alerts, ops, stations, kpis, cfg };
+  }
+  root.ControlEngine = { analyze, DEF, norm };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+(() => {
+let API = 'https://api-ego.easygoband.com/prod-v2'; const TK = 'https://toolkit.easygoband.com/prod-v2';
+// Local por URL (?v=jet), igual que Gestión de Pedidos: la API key sale de config/{v}.json del repositorio
+const VENUE = (new URLSearchParams(location.search).get('v') || new URLSearchParams(location.search).get('venue') || '').toLowerCase().trim();
+const NS = 'gofun2.control.' + (VENUE ? VENUE + '.' : '');
+const REPO_CONFIG_BASE = 'https://gofun-ar.github.io/Pedidos/config/'; // respaldo si el panel no está alojado en el mismo repo
+const ls = { get: (k, d) => { try { const v = localStorage.getItem(NS + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} } };
+const $ = s => document.querySelector(s);
+const money = v => '$' + Math.round(v || 0).toLocaleString('es-AR');
+const hhmm = t => t ? new Date(t).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' }) : '—';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const SEVN = { alta: 3, media: 2, baja: 1, ok: 0 };
+const SEVL = { alta: 'alta', media: 'media', baja: 'baja', ok: 'solucionado' };
+
+let cfg = ls.get('cfg', { name: '', key: '', mode: 'live', date: '', poll: 20, excl: 'Oficina', tgTok: '', tgChat: '', tgSev: 'alta', tgBeat: 60, thr: {}, rfUrl: 'https://api-gofun.go-fun.cloud/prod-v2/backoffice/events/{event}/order-refunds', evId: '', rfHdr: 'Authorization', rfTok: '' });
+cfg = Object.assign({ rfUrl: 'https://api-gofun.go-fun.cloud/prod-v2/backoffice/events/{event}/order-refunds', evId: '', rfHdr: 'Authorization', rfTok: '' }, cfg);
+const st = { orders: new Map(), refunds: new Map(), rfSeq: 0, evId: null, refErr: '', ops: {}, seq: 0, timer: null, running: false, res: null, sent: new Set(ls.get('sent', [])), seen: new Set(), refOk: null, lastBeat: 0, tab: 'alertas', sort: 'score', sortDir: -1 };
+
+// ---- ventana de la jornada (8:00 a 8:00 ART)
+function jornada(dateStr) {
+  let d = dateStr;
+  if (!d) { const now = new Date(Date.now() - 3 * 3600e3 - 8 * 3600e3); d = now.toISOString().slice(0, 10); }
+  const from = Date.parse(d + 'T11:00:00Z'); // 8:00 ART
+  return { d, from, to: from + 24 * 3600e3 };
+}
+async function api(path) {
+  const r = await fetch(API + path, { headers: { 'x-api-key': cfg.key } });
+  if (!r.ok) throw new Error('HTTP ' + r.status + ' en ' + path.split('?')[0]);
+  return r.json();
+}
+async function firstAfter(seq) { const j = await api(`/devices/orders?limit=1&offset=0&force_filter_by_device=false&sequence=${seq}`); return j.data?.[0]; }
+// busca el sequence del primer pedido de la jornada (búsqueda binaria; el cursor es global)
+async function findStartSeq(fromMs) {
+  const key = 'seq.' + cfg.name + '.' + fromMs; const cached = ls.get(key, null); if (cached) return cached;
+  let lo = 0, hi = 2e9; const top = await firstAfter(0); if (top) lo = top.sequence - 1;
+  // techo: duplicar hasta pasar la fecha
+  let probe = lo + 1e6; for (let i = 0; i < 12; i++) { const o = await firstAfter(probe); if (!o || Date.parse(o.created_at) >= fromMs) { hi = probe; break; } lo = probe; probe += 1e6 * (i + 1); }
+  for (let i = 0; i < 40 && hi - lo > 50; i++) { const mid = Math.floor((lo + hi) / 2); const o = await firstAfter(mid); if (!o || Date.parse(o.created_at) >= fromMs) hi = mid; else lo = mid; }
+  ls.set(key, lo); return lo;
+}
+async function loadOps() {
+  try { const arr = await api('/devices/operators'); const list = Array.isArray(arr) ? arr : (arr.operators || []); st.ops = {}; for (const o of list) st.ops[o.id] = { n: [o.name, o.surname].filter(Boolean).join(' ') || null }; } catch (e) { console.warn(e); }
+}
+async function pullOrders(win) {
+  const excl = cfg.excl.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  for (let page = 0; page < 60; page++) {
+    const j = await api(`/devices/orders?limit=1000&offset=0&force_filter_by_device=false&sequence=${st.seq}`);
+    const d = j.data || []; if (!d.length) break;
+    let past = false;
+    for (const o of d) { const t = Date.parse(o.created_at); if (t >= win.to) { past = true; break; } if (t >= win.from && !excl.includes((o.station?.name || '').toLowerCase())) st.orders.set(o.id, o); }
+    st.seq = d[d.length - 1].sequence;
+    if (past || !j.meta?.has_next) break;
+  }
+}
+const BRIDGE_ORIGIN = 'https://docs.easygoband.rocks';
+const BRIDGE_CODE = "(() => {\n  const TK = 'https://toolkit.easygoband.com/prod-v2';\n  if (location.hostname !== 'docs.easygoband.rocks') { document.title = 'Abr\u00ed el puente desde el panel'; return; }\n  if (window.__egoBridge) { window.opener && window.opener.postMessage({ type: 'ego-bridge-ready' }, '*'); return; } window.__egoBridge = true;\n  let K = null, since = null, until = null, off = 0, panel = null, timer = null, total = 0;\n  const show = (m, ok) => { document.body.innerHTML = '<div style=\"font:18px system-ui;padding:40px;background:' + (ok ? '#0e2a1a' : '#2a0e0e') + ';color:#fff;min-height:100vh\"><h2>Puente de reembolsos Easygoband<\/h2><p>' + m + '<\/p><p>No cierres esta pesta\u00f1a mientras dure el evento.<\/p><\/div>'; document.title = (ok ? '\u2713 ' : '\u2717 ') + 'Puente reembolsos'; };\n  async function run() {\n    clearTimeout(timer);\n    try {\n      const nuevos = [];\n      for (let i = 0; i < 80; i++) {\n        const r = await fetch(TK + '/transactions?limit=1000&offset=' + off + '&notified_since=' + encodeURIComponent(since), { headers: { 'x-api-key': K } });\n        if (!r.ok) throw new Error('HTTP ' + r.status);\n        const d = (await r.json()).transactions || [];\n        for (const t of d) if (t.type === 'ORDER_REFUND') nuevos.push(t);\n        off += d.length; if (d.length < 1000) break;\n        if (until && d[d.length - 1].moment > until) break;\n      }\n      total += nuevos.length;\n      panel.w.postMessage({ type: 'ego-bridge-refunds', refunds: nuevos, at: Date.now() }, panel.o);\n      show('Activo. ' + total + ' reembolsos enviados al panel \u00b7 \u00faltima consulta ' + new Date().toLocaleTimeString('es-AR', { hourCycle: 'h23' }), true);\n    } catch (e) {\n      panel.w.postMessage({ type: 'ego-bridge-error', error: e.message }, panel.o);\n      show('Error: ' + e.message + ' \u00b7 reintento en 1 minuto', false);\n    }\n    timer = setTimeout(run, 60000);\n  }\n  window.addEventListener('message', e => {\n    if (!e.data || e.data.type !== 'ego-bridge-config' || e.source !== window.opener) return;\n    panel = { w: e.source, o: e.origin === 'null' || !e.origin ? '*' : e.origin }; // panel abierto como archivo local: origen 'null'\n    if (K !== e.data.key || since !== e.data.since) { K = e.data.key; since = e.data.since; off = 0; total = 0; }\n    until = e.data.until || null;\n    run();\n  });\n  if (!window.opener) { show('Esta ventana tiene que abrirse con el bot\u00f3n \"Puente reembolsos\" del panel.', false); return; }\n  window.opener.postMessage({ type: 'ego-bridge-ready' }, '*');\n  show('Conectando con el panel\u2026', true);\n})();\n";
+function bridgeCfg() {
+  if (!st.bridgeWin || st.bridgeWin.closed || !st.win) return;
+  st.bridgeWin.postMessage({ type: 'ego-bridge-config', key: cfg.key, since: new Date(st.win.from).toISOString(), until: cfg.mode === 'live' ? null : new Date(st.win.to + 3600e3).toISOString() }, BRIDGE_ORIGIN);
+}
+function openBridge() {
+  if (!cfg.key) { openCfg(); return; }
+  if (st.bridgeWin && !st.bridgeWin.closed) { st.bridgeWin.focus(); bridgeCfg(); return; }
+  // pestaña normal (no popup): los popups de Chrome no muestran la barra de favoritos
+  st.bridgeWin = window.open(BRIDGE_ORIGIN + '/', 'egoBridge');
+  $('#refStatus').className = 'pill'; $('#refStatus').textContent = 'reembolsos: en la pestaña docs.easygoband.rocks tocá el favorito ⚡ Puente EGO';
+}
+window.addEventListener('message', e => {
+  if (e.origin !== BRIDGE_ORIGIN || !e.data) return;
+  if (e.data.type === 'ego-bridge-ready') { st.bridgeWin = e.source; $('#refStatus').textContent = 'reembolsos: puente conectado, bajando…'; bridgeCfg(); }
+  else if (e.data.type === 'ego-bridge-refunds') {
+    for (const t of e.data.refunds) if (!st.win || (Date.parse(t.moment) >= st.win.from && Date.parse(t.moment) < st.win.to)) st.refunds.set(t.id, t);
+    st.bridgeAt = e.data.at; st.refOk = true; st.refErr = ''; st.refSrc = 'puente'; recompute();
+  } else if (e.data.type === 'ego-bridge-error') { st.refOk = false; st.refErr = 'puente: ' + e.data.error; $('#refStatus').className = 'pill err'; $('#refStatus').textContent = 'reembolsos: ' + st.refErr; render(); }
+});
+const bridgeAlive = () => st.bridgeAt && Date.now() - st.bridgeAt < 3 * 60000 && st.bridgeWin && !st.bridgeWin.closed;
+async function pullRefunds(win) {
+  if (bridgeAlive()) return;
+  if (cfg.rfTok) return pullRefundsBackoffice(win);
+  return pullRefundsToolkit(win);
+}
+async function eventId() {
+  if (cfg.evId) return cfg.evId;
+  if (st.evId) return st.evId;
+  const c = await api('/devices/configuration'); st.evId = c.event?.id; return st.evId;
+}
+async function pullRefundsBackoffice(win) {
+  try {
+    const ev = await eventId(); const url = cfg.rfUrl.replace('{event}', ev);
+    for (let page = 0; page < 50; page++) {
+      const r = await fetch(`${url}${url.includes('?') ? '&' : '?'}limit=1000&offset=0&sequence=${st.rfSeq}`, { headers: { [cfg.rfHdr || 'Authorization']: cfg.rfTok } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json(); const d = j.data || []; if (!d.length) break;
+      for (const x of d) { const t = Date.parse(x.created_at); if (t >= win.from && t < win.to) st.refunds.set(x.id, x); }
+      st.rfSeq = d[d.length - 1].sequence;
+      if (j.meta && j.meta.has_next === false) break; if (d.length < 1000) break;
+    }
+    st.refOk = true; st.refErr = '';
+  } catch (e) { st.refOk = false; st.refErr = e.message; }
+}
+async function pullRefundsToolkit(win) {
+  // Toolkit v2 solo acepta CORS desde algunos orígenes; si falla se informa y se sigue sin reembolsos.
+  try {
+    for (let off = 0, i = 0; i < 50; i++) {
+      const r = await fetch(`${TK}/transactions?limit=1000&offset=${off}&notified_since=${encodeURIComponent(new Date(win.from).toISOString())}`, { headers: { 'x-api-key': cfg.key } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = (await r.json()).transactions || []; if (!d.length) break;
+      for (const t of d) if (t.type === 'ORDER_REFUND' && Date.parse(t.moment) < win.to) st.refunds.set(t.id, t);
+      off += d.length; if (d.length < 1000) break;
+    }
+    st.refOk = true;
+  } catch (e) { st.refOk = false; st.refErr = 'Toolkit sin acceso desde este sitio'; }
+}
+
+// ---- Telegram
+async function tg(text) {
+  if (!cfg.tgTok || !cfg.tgChat) return false;
+  try { const r = await fetch(`https://api.telegram.org/bot${cfg.tgTok}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: cfg.tgChat, text, disable_web_page_preview: true }) }); return r.ok; } catch { return false; }
+}
+const alertKey = a => [a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.rule === 'Barra en silencio' ? a.t : '')].join('|');
+async function notify(res) {
+  const min = SEVN[cfg.tgSev] || 3; const out = [];
+  for (const a of res.alerts) { const k = alertKey(a); if (SEVN[a.sev] >= min && !st.sent.has(k)) { st.sent.add(k); out.push(a); } }
+  if (out.length && cfg.mode === 'live') {
+    const lines = out.slice(0, 8).map(a => `${a.sev === 'alta' ? '🔴' : '🟠'} ${a.rule} · ${a.st}${a.op ? ' · ' + a.opName : ''}\n${a.msg}`);
+    if (out.length > 8) lines.push(`…y ${out.length - 8} más en el panel`);
+    await tg(`⚠️ ${cfg.name || 'Control'} — ${hhmm(Date.now())}\n\n` + lines.join('\n\n'));
+  }
+  ls.set('sent', [...st.sent].slice(-2000));
+  const beat = (+cfg.tgBeat || 0) * 60000;
+  if (cfg.mode === 'live' && beat && Date.now() - st.lastBeat > beat) { st.lastBeat = Date.now(); const k = res.kpis; await tg(`✅ ${cfg.name || 'Control'} activo ${hhmm(Date.now())} · ${k.orders} pedidos · ${money(k.amt)} · alertas ${k.alta}/${k.media}/${k.baja}${st.refOk === false ? ' · sin reembolsos en vivo' : ''}`); }
+}
+
+// ---- ciclo
+async function recompute() {
+  if (!st.orders.size) return;
+  st.res = ControlEngine.analyze([...st.orders.values()], [...st.refunds.values()], st.ops, Object.assign({}, cfg.thr, cfg.mode === 'live' ? { now: Date.now() } : {}));
+  await notify(st.res);
+  render();
+}
+async function tick(win) {
+  if (cfg.mode === 'live' && Date.now() >= win.to) { start(); return; } // pasó las 8:00: arranca la jornada nueva sola
+  try {
+    $('#status').className = 'pill live'; $('#status').textContent = 'consultando…';
+    await pullOrders(win);
+    if (cfg.mode !== 'live' || !st.refAt || Date.now() - st.refAt > 60000) { st.refAt = Date.now(); await pullRefunds(win); }
+    await recompute();
+    $('#status').textContent = (cfg.mode === 'live' ? 'en vivo · ' : 'noche ' + win.d + ' · ') + 'act. ' + hhmm(Date.now());
+  } catch (e) { $('#status').className = 'pill err'; $('#status').textContent = 'error: ' + e.message; console.error(e); }
+  if (st.running && cfg.mode === 'live') st.timer = setTimeout(() => tick(win), Math.max(5, +cfg.poll || 20) * 1000);
+}
+async function start() {
+  if (!cfg.key) { openCfg(); return; }
+  stop(); st.running = true; st.orders.clear(); st.refunds.clear(); st.seen.clear(); st.rfSeq = 0;
+  $('#btnStart').textContent = '■ Detener';
+  const win = jornada(cfg.mode === 'live' ? '' : cfg.date); st.win = win; st.bridgeAt = 0; bridgeCfg();
+  $('#status').className = 'pill live'; $('#status').textContent = 'buscando inicio de jornada…';
+  try { await loadOps(); st.seq = await findStartSeq(win.from); } catch (e) { $('#status').className = 'pill err'; $('#status').textContent = 'error: ' + e.message; st.running = false; $('#btnStart').textContent = '▶ Iniciar'; return; }
+  st.opsTimer = setInterval(loadOps, 5 * 60000);
+  if (cfg.mode === 'live') st.lastBeat = 0;
+  await tick(win);
+  if (cfg.mode !== 'live') { st.running = false; $('#btnStart').textContent = '▶ Iniciar'; }
+}
+function stop() { st.running = false; clearTimeout(st.timer); clearInterval(st.opsTimer); $('#btnStart').textContent = '▶ Iniciar'; }
+
+// ---- render
+function render() {
+  const r = st.res; if (!r) return; const k = r.kpis;
+  $('#evName').textContent = cfg.name || 'Evento';
+  $('#refStatus').textContent = st.refOk === false ? 'reembolsos: sin acceso (' + st.refErr + ') — usá 🔗 Puente' : st.refOk == null ? 'reembolsos: —' : `reembolsos: ${k.refunds} · ${money(k.refundAmt)}${st.refSrc === 'puente' ? ' (puente ' + hhmm(st.bridgeAt) + ')' : ''}`;
+  $('#refStatus').className = 'pill' + (st.refOk === false ? ' err' : '');
+  $('#kpis').innerHTML = [
+    ['Ventas', money(k.amt)], ['Pedidos', k.orders.toLocaleString('es-AR')], ['Operadores', k.ops], ['Último pedido', hhmm(k.last)],
+    ['Alertas altas', k.alta, 'alta'], ['Alertas medias', k.media, 'media'], ['Alertas bajas', k.baja, 'baja'], ['Solucionadas', k.solved, 'ok'],
+  ].map(([l, v, c]) => `<div class="kpi ${c || ''}"><b>${v}</b><span>${l}</span></div>`).join('');
+  // filtros
+  const rules = [...new Set(r.alerts.map(a => a.rule))].sort(), sts = r.stations.map(s => s.st);
+  fill('#fRule', rules, 'Todas las reglas'); fill('#fSt', sts, 'Todas las barras');
+  renderAlerts(); renderBars(); renderOps(); fill('#gSt', sts, 'Todas las barras'); if (!$('#t-graficos').hidden) renderCharts();
+}
+function fill(sel, vals, first) { const el = $(sel), cur = el.value; el.innerHTML = `<option value="">${first}</option>` + vals.map(v => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join(''); }
+function renderAlerts() {
+  const r = st.res; if (!r) return;
+  const fr = $('#fRule').value, fst = $('#fSt').value, q = $('#fQ').value.toLowerCase();
+  const list = r.alerts.filter(a => (!fr || a.rule === fr) && (!fst || a.st === fst) && (!q || (a.opName + ' ' + a.msg).toLowerCase().includes(q)));
+  const idx = new Map(r.alerts.map((a, i) => [a, i]));
+  const card = a => `<div class="ca ${a.sev}${st.seen.has(alertKey(a)) ? '' : ' new'}" data-i="${idx.get(a)}"><div class="h"><span>${hhmm(a.t)} · ${esc(a.st)}</span>${a.op ? `<span>${esc(a.opName)}</span>` : ''}</div><div class="r">${esc(a.rule)}</div><div class="m">${esc(a.msg)}</div></div>`;
+  $('#alerts').innerHTML = [['alta', 'Alta'], ['media', 'Media'], ['baja', 'Baja'], ['ok', 'Solucionado']].map(([s, l]) => {
+    const xs = list.filter(a => a.sev === s).sort((a, b) => b.t - a.t);
+    return `<div class="col ${s}"><h4>${l}<span class="n">${xs.length}</span></h4><div class="list">${xs.slice(0, 300).map(card).join('') || '<p class="mut" style="margin:6px 4px;font-size:12px">Sin alertas</p>'}</div></div>`;
+  }).join('');
+  setTimeout(() => r.alerts.forEach(a => st.seen.add(alertKey(a))), 4000);
+}
+function renderBars() {
+  const r = st.res, now = cfg.mode === 'live' ? Date.now() : r.kpis.last, silence = (r.cfg.silenceMin || 15) * 60000;
+  $('#bars').innerHTML = r.stations.map(s => {
+    const al = r.alerts.filter(a => a.st === s.st), hi = al.some(a => a.sev === 'alta'), md = al.some(a => a.sev === 'media');
+    const idle = now - s.last; const cls = hi || idle > silence * 2 ? 'bad' : (md || idle > silence ? 'warn' : '');
+    return `<div class="bar ${cls}"><h3>${esc(s.st)}</h3>
+      <div class="l"><span>Ventas</span><b>${money(s.amt)}</b></div><div class="l"><span>Pedidos</span><b>${s.n}</b></div>
+      <div class="l"><span>Operadores</span><b>${s.ops}</b></div><div class="l"><span>Ticket mediano/op</span><b>${money(s.medTicket)}</b></div>
+      <div class="l"><span>Último pedido</span><b>${hhmm(s.last)}${cfg.mode === 'live' ? ` (hace ${Math.round(idle / 60000)}′)` : ''}</b></div>
+      <div class="l"><span>Alertas</span><b>${al.filter(a => a.sev === 'alta').length} / ${al.filter(a => a.sev === 'media').length} / ${al.filter(a => a.sev === 'baja').length}</b></div></div>`;
+  }).join('');
+}
+const COLS = [['opName', 'Operador'], ['st', 'Barra'], ['score', 'Puntaje'], ['n', 'Pedidos'], ['amt', 'Ventas'], ['avgTicket', 'Ticket'], ['rate', 'Ped./h'], ['priceRel', 'Precio vs barra'], ['inv', 'Invit.'], ['refunds', 'Reemb.'], ['alerts', 'Alertas']];
+function renderOps() {
+  const r = st.res; const rows = [...r.ops].sort((a, b) => { const x = a[st.sort] ?? -1, y = b[st.sort] ?? -1; return (x > y ? 1 : x < y ? -1 : 0) * st.sortDir; });
+  $('#opsT').innerHTML = `<thead><tr>${COLS.map(([k, l]) => `<th data-k="${k}">${l}${st.sort === k ? (st.sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead><tbody>` + rows.map(p => {
+    const dot = p.score >= 3 ? 'alta' : p.score >= 2 ? 'media' : '';
+    return `<tr data-op="${esc(p.op)}" data-st="${esc(p.st)}" style="cursor:pointer"><td><span class="dot ${dot}"></span>${esc(p.opName)}${p.role ? ` <span class="mut">(${esc(p.role)})</span>` : ''}</td><td>${esc(p.st)}</td><td>${p.score}</td><td>${p.n}</td><td>${money(p.amt)}</td><td>${money(p.avgTicket)}</td><td>${(p.rate || 0).toFixed(0)}</td><td class="${p.priceRel != null && p.priceRel < (r.cfg.priceIdxThr || .8) ? 'low' : ''}">${p.priceRel != null ? Math.round(p.priceRel * 100) + '%' : '—'}</td><td>${p.inv}</td><td>${p.refunds ? p.refunds + ' · ' + money(p.refundAmt) : '0'}</td><td>${p.alerts}</td></tr>`;
+  }).join('') + '</tbody>';
+}
+function orderHtml(o) {
+  if (!o) return '';
+  const n = ControlEngine.norm(o), op = st.ops[o.operator_id]?.n || o.operator_id?.slice(0, 8);
+  return `<div class="ord"><b>#${esc(o.reference)}</b> · ${hhmm(n.t)} · ${esc(n.st)} · ${esc(op)} · <b>${money(n.amt)}</b> · pulsera ${esc((n.uid || '').slice(0, 8))}<br>${n.lines.map(l => `${l.q}× ${esc(l.n)} ${l.inv ? '(invitación)' : money(l.p)}`).join(' · ')}</div>`;
+}
+function showAlert(a) {
+  $('#evBody').innerHTML = `<h3 style="margin-top:0">${esc(a.rule)} <span class="sev ${a.sev}">${SEVL[a.sev]}</span></h3><p>${esc(a.st)}${a.op ? ' · ' + esc(a.opName) : ''} · ${hhmm(a.t)}</p><p>${esc(a.msg)}</p>${a.ev.length ? '<h4>Pedidos</h4>' + a.ev.map(id => orderHtml(st.orders.get(id))).join('') : ''}`;
+  $('#dEv').showModal();
+}
+function showOp(op, stn) {
+  const r = st.res, p = r.ops.find(x => x.op === op && x.st === stn); const os = [...st.orders.values()].filter(o => o.operator_id === op && o.station?.name === stn).sort((a, b) => b.sequence - a.sequence);
+  const al = r.alerts.filter(a => a.op === op);
+  $('#evBody').innerHTML = `<h3 style="margin-top:0">${esc(p.opName)} · ${esc(stn)}</h3><p class="mut">Top productos: ${p.top.map(([n, q]) => esc(n) + ' ' + q).join(' · ')}</p>${al.length ? '<h4>Alertas</h4>' + al.map(a => `<div class="ord"><span class="sev ${a.sev}">${a.sev}</span> ${esc(a.rule)} — ${esc(a.msg)}</div>`).join('') : ''}<h4>Últimos pedidos</h4>${os.slice(0, 30).map(orderHtml).join('')}`;
+  $('#dEv').showModal();
+}
+
+
+// ================= GRÁFICOS (SVG sin dependencias) =================
+const SER = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'].map(v => `var(${v})`);
+const SEVC = { alta: 'var(--alta)', media: 'var(--media)', baja: 'var(--baja)', ok: 'var(--ok)' };
+const NS_SVG = 'http://www.w3.org/2000/svg';
+const tip = (e, html) => { const t = $('#tip'); if (!html) { t.style.display = 'none'; return; } t.innerHTML = html; t.style.display = 'block'; const w = t.offsetWidth, h = t.offsetHeight; let x = e.clientX + 14, y = e.clientY + 14; if (x + w > innerWidth - 8) x = e.clientX - w - 14; if (y + h > innerHeight - 8) y = e.clientY - h - 14; t.style.left = x + 'px'; t.style.top = y + 'px'; };
+const kfmt = v => v >= 1e6 ? '$' + (v / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + 'M' : v >= 1e3 ? '$' + Math.round(v / 1e3) + 'k' : '$' + Math.round(v);
+function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p; return ([1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10].find(s => n <= s)) * p; }
+const legend = (el, items) => { $(el).innerHTML = items.map(([n, c]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join(''); };
+// colores por barra: fijos por nombre (orden alfabético), no por ranking
+const stColor = () => { const names = [...new Set([...st.orders.values()].map(o => o.station?.name || '?'))].sort(); const m = {}; names.forEach((n, i) => m[n] = i < 8 ? SER[i] : 'var(--mut)'); return m; };
+
+// barras horizontales (simples o apiladas). rows: [{label, sub, segs:[{v,c,n}], tip, key}]
+function hbar(el, rows, o = {}) {
+  const box = $(el); if (!rows.length) { box.innerHTML = '<p class="mut" style="font-size:12px">Sin datos para mostrar.</p>'; return; }
+  const W = Math.max(320, box.clientWidth || 500), L = o.labelW || 175, R = 56, rowH = 22, top = 18, H = top + rows.length * rowH + 4;
+  const raw = Math.max(...rows.map(r => r.segs.reduce((a, s) => a + s.v, 0)), o.ref || 0);
+  const max = o.max || (o.int ? Math.max(4, Math.ceil(raw / 4) * 4) : niceMax(raw)); // conteos: ticks enteros
+  const x = v => L + (W - L - R) * v / max, fmt = o.fmt || (v => Math.round(v).toLocaleString('es-AR'));
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const v = max * i / 4, xx = x(v); g += `<line x1="${xx}" x2="${xx}" y1="${top - 4}" y2="${H}" stroke="var(--grid)"/><text x="${xx}" y="${top - 7}" text-anchor="middle">${fmt(v)}</text>`; }
+  if (o.ref != null) g += `<line x1="${x(o.ref)}" x2="${x(o.ref)}" y1="${top - 2}" y2="${H}" stroke="var(--tx)" stroke-width="1.5" ${o.refDash ? 'stroke-dasharray="4 3"' : ''}/>`;
+  if (o.ref2 != null) g += `<line x1="${x(o.ref2)}" x2="${x(o.ref2)}" y1="${top - 2}" y2="${H}" stroke="var(--alta)" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+  rows.forEach((r, i) => {
+    const y = top + i * rowH, bh = 12, by = y + (rowH - bh) / 2; let acc = 0;
+    g += `<text class="lbl" x="${L - 8}" y="${y + rowH / 2 + 4}" text-anchor="end">${esc(r.label.length > 22 ? r.label.slice(0, 21) + '…' : r.label)}${r.sub ? `<tspan fill="var(--axis)"> ${esc(r.sub)}</tspan>` : ''}</text>`;
+    const segs = r.segs.filter(s => s.v > 0);
+    segs.forEach((s, j) => {
+      const x0 = x(acc), x1 = x(acc + s.v); acc += s.v;
+      const w = Math.max(1, x1 - x0 - (j < segs.length - 1 ? 2 : 0)), last = j === segs.length - 1, rr = Math.min(4, w / 2);
+      // extremo de datos redondeado 4px, base recta
+      g += last ? `<path d="M${x0},${by} h${w - rr} a${rr},${rr} 0 0 1 ${rr},${rr} v${bh - 2 * rr} a${rr},${rr} 0 0 1 -${rr},${rr} h-${w - rr} z" fill="${s.c}"/>` : `<rect x="${x0}" y="${by}" width="${w}" height="${bh}" fill="${s.c}"/>`;
+    });
+    const tot = r.segs.reduce((a, s) => a + s.v, 0);
+    g += `<text class="val" x="${x(tot) + 6}" y="${y + rowH / 2 + 4}">${r.valLabel ?? fmt(tot)}</text>`;
+    g += `<rect class="hit" data-i="${i}" x="0" y="${y}" width="${W}" height="${rowH}"/>`;
+  });
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(o.aria || '')}">${g}</svg>`;
+  const svg = box.querySelector('svg');
+  svg.onmousemove = e => { const h = e.target.closest('.hit'); tip(e, h ? rows[+h.dataset.i].tip : null); };
+  svg.onmouseleave = e => tip(e, null);
+  svg.onclick = e => { const h = e.target.closest('.hit'); if (h && rows[+h.dataset.i].key) showOp(...rows[+h.dataset.i].key); };
+}
+
+// líneas por hora con crosshair
+function lines(el, xs, series, o = {}) {
+  const box = $(el); if (!xs.length) { box.innerHTML = '<p class="mut">Sin datos.</p>'; return; }
+  const W = Math.max(360, box.clientWidth || 800), H = 260, L = 56, R = 16, T = 10, B = 26;
+  const max = niceMax(Math.max(...series.flatMap(s => s.v)));
+  const x = i => L + (W - L - R) * (xs.length === 1 ? .5 : i / (xs.length - 1)), y = v => T + (H - T - B) * (1 - v / max);
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const v = max * i / 4; g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${(o.fmt || kfmt)(v)}</text>`; }
+  const step = Math.ceil(xs.length / 12); xs.forEach((l, i) => { if (i % step === 0) g += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${l}</text>`; });
+  series.forEach(s => { g += `<path d="${s.v.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1)).join('')}" fill="none" stroke="${s.c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; });
+  g += `<line id="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--axis)" stroke-dasharray="3 3" visibility="hidden"/><g id="xd"></g><rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" style="cursor:crosshair"/>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(o.aria || '')}">${g}</svg>`;
+  const svg = box.querySelector('svg'), xh = svg.querySelector('#xh'), xd = svg.querySelector('#xd');
+  svg.onmousemove = e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(xs.length - 1, Math.round((px - L) / ((W - L - R) / Math.max(1, xs.length - 1)))));
+    xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
+    xd.innerHTML = series.map(s => `<circle cx="${x(i)}" cy="${y(s.v[i])}" r="4" fill="${s.c}" stroke="var(--card)" stroke-width="2"/>`).join('');
+    const rows = series.map(s => [s, s.v[i]]).sort((a, b) => b[1] - a[1]);
+    tip(e, `<b>${xs[i]} a ${xs[i + 1] || 'cierre'}</b>` + rows.map(([s, v]) => `<div class="rw"><span><i style="background:${s.c}"></i>${esc(s.n)}</span><span>${money(v)}</span></div>`).join('') + `<div class="rw" style="border-top:1px solid var(--line);margin-top:3px;padding-top:3px"><span>Total</span><span>${money(rows.reduce((a, r) => a + r[1], 0))}</span></div>`);
+  };
+  svg.onmouseleave = e => { xh.setAttribute('visibility', 'hidden'); xd.innerHTML = ''; tip(e, null); };
+}
+
+function renderCharts() {
+  const r = st.res; if (!r) return;
+  const fst = $('#gSt').value, colors = stColor();
+  // 1) ventas por hora por barra (hora ART)
+  const hourOf = t => Math.floor((t - 3 * 3600e3) / 1800e3); // franjas de 30 min, hora ART
+  const os = [...st.orders.values()].map(ControlEngine.norm);
+  if (os.length) {
+    const h0 = Math.min(...os.map(o => hourOf(o.t))), h1 = Math.max(...os.map(o => hourOf(o.t)));
+    const xs = []; for (let h = h0; h <= h1; h++) { const hh = ((Math.floor(h / 2) % 24) + 24) % 24; xs.push(String(hh).padStart(2, '0') + (h % 2 ? ':30' : ':00')); }
+    const names = Object.keys(colors).filter(n => !fst || n === fst);
+    const series = names.map(n => ({ n, c: colors[n], v: xs.map(() => 0) }));
+    const sIdx = Object.fromEntries(series.map((s, i) => [s.n, i]));
+    for (const o of os) if (sIdx[o.st] != null) series[sIdx[o.st]].v[hourOf(o.t) - h0] += o.amt;
+    legend('#lgHour', series.map(s => [s.n, s.c]));
+    lines('#cHour', xs, series, { aria: 'Ventas por hora por barra' });
+  }
+  const ops = r.ops.filter(p => !fst || p.st === fst);
+  const lab = p => [p.opName, fst ? '' : '· ' + p.st];
+  const opTip = (p, extra) => `<b>${esc(p.opName)}</b><div class="mut">${esc(p.st)}</div>${extra}`;
+  const med = a => { const s = a.filter(v => v != null).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
+  // 2) pedidos por hora activa
+  const rate = ops.filter(p => p.hours >= 0.25).sort((a, b) => b.rate - a.rate);
+  hbar('#cRate', rate.map(p => ({ label: lab(p)[0], sub: lab(p)[1], segs: [{ v: p.rate, c: SER[0] }], key: [p.op, p.st], tip: opTip(p, `<div class="rw"><span>Pedidos/hora</span><span>${p.rate.toFixed(1)}</span></div><div class="rw"><span>Pedidos</span><span>${p.n}</span></div><div class="rw"><span>Horas activas</span><span>${p.hours.toFixed(1)}</span></div>`) })), { ref: med(rate.map(p => p.rate)), fmt: v => v.toFixed(0), aria: 'Pedidos por hora por operador' });
+  // 3) alertas por operador (apiladas por severidad, sin solucionadas)
+  const al = {}; for (const a of r.alerts) if (a.op && a.sev !== 'ok') { const k = a.op + '|' + a.st; (al[k] = al[k] || { alta: 0, media: 0, baja: 0 })[a.sev]++; }
+  const alRows = ops.map(p => ({ p, c: al[p.op + '|' + p.st] })).filter(x => x.c).sort((a, b) => (b.c.alta * 3 + b.c.media * 2 + b.c.baja) - (a.c.alta * 3 + a.c.media * 2 + a.c.baja));
+  legend('#lgAl', [['Alta', SEVC.alta], ['Media', SEVC.media], ['Baja', SEVC.baja]]);
+  hbar('#cAl', alRows.map(({ p, c }) => ({ label: lab(p)[0], sub: lab(p)[1], segs: [{ v: c.alta, c: SEVC.alta }, { v: c.media, c: SEVC.media }, { v: c.baja, c: SEVC.baja }], key: [p.op, p.st], tip: opTip(p, ['alta', 'media', 'baja'].map(s => `<div class="rw"><span><i style="background:${SEVC[s]}"></i>${SEVL[s]}</span><span>${c[s]}</span></div>`).join('') + r.alerts.filter(a => a.op === p.op && a.st === p.st && a.sev !== 'ok').slice(0, 4).map(a => `<div class="mut" style="margin-top:3px">· ${esc(a.rule)}</div>`).join('')) })), { int: true, aria: 'Alertas por operador' });
+  // 4) reembolsos por operador vendedor
+  const rf = ops.filter(p => p.refunds > 0).sort((a, b) => (b.refunds - b.refundsFix) - (a.refunds - a.refundsFix) || b.refunds - a.refunds);
+  legend('#lgRf', [['Sin explicar', 'var(--s2)'], ['Corrección', 'var(--ok)']]);
+  hbar('#cRf', rf.map(p => ({ label: lab(p)[0], sub: lab(p)[1], segs: [{ v: p.refunds - p.refundsFix, c: 'var(--s2)' }, { v: p.refundsFix, c: 'var(--ok)' }], key: [p.op, p.st], tip: opTip(p, `<div class="rw"><span><i style="background:var(--s2)"></i>Sin explicar</span><span>${p.refunds - p.refundsFix}</span></div><div class="rw"><span><i style="background:var(--ok)"></i>Corrección</span><span>${p.refundsFix}</span></div><div class="rw"><span>Monto</span><span>${money(p.refundAmt)}</span></div>`) })), { int: true, aria: 'Reembolsos por operador' });
+  if (st.refOk === false && !rf.length) $('#cRf').innerHTML = '<p class="mut" style="font-size:12px">Sin reembolsos cargados: abrí el 🔗 Puente.</p>';
+  // 5) precio por unidad vs su barra
+  const mix = ops.filter(p => p.priceRel != null).sort((a, b) => a.priceRel - b.priceRel);
+  const thr = r.cfg.priceIdxThr || .8;
+  hbar('#cMix', mix.map(p => ({ label: lab(p)[0], sub: lab(p)[1], segs: [{ v: p.priceRel * 100, c: p.priceRel < thr ? 'var(--alta)' : SER[0] }], valLabel: Math.round(p.priceRel * 100) + '%', key: [p.op, p.st], tip: opTip(p, `<div class="rw"><span>Su precio/unidad</span><span>${money(p.priceIdx)}</span></div><div class="rw"><span>Esperado</span><span>${money(p.expIdx)}</span></div><div class="rw"><span>Relación</span><span>${Math.round(p.priceRel * 100)}%</span></div>${p.priceRel < thr ? '<div style="color:var(--alta);margin-top:3px">▲ Debajo del umbral</div>' : ''}`) })), { max: Math.max(...mix.map(p => p.priceRel * 100)) > 160 ? 200 : 160, ref: 100, ref2: thr * 100, fmt: v => Math.round(v) + '%', aria: 'Precio por unidad versus barra' });
+  // 6) ticket promedio
+  const tk = ops.filter(p => p.n >= 10).sort((a, b) => b.avgTicket - a.avgTicket);
+  hbar('#cTk', tk.map(p => ({ label: lab(p)[0], sub: lab(p)[1], segs: [{ v: p.avgTicket, c: SER[0] }], key: [p.op, p.st], tip: opTip(p, `<div class="rw"><span>Ticket promedio</span><span>${money(p.avgTicket)}</span></div><div class="rw"><span>Pedidos</span><span>${p.n}</span></div><div class="rw"><span>Ventas</span><span>${money(p.amt)}</span></div>`) })), { ref: med(tk.map(p => p.avgTicket)), fmt: kfmt, aria: 'Ticket promedio por operador' });
+  // 7) invitaciones
+  const inv = ops.filter(p => p.inv > 0).sort((a, b) => b.inv - a.inv);
+  hbar('#cInv', inv.map(p => ({ label: lab(p)[0], sub: lab(p)[1], segs: [{ v: p.inv, c: SER[6] }], key: [p.op, p.st], tip: opTip(p, `<div class="rw"><span>Unidades invitadas</span><span>${p.inv}</span></div><div class="rw"><span>% de sus unidades</span><span>${(p.inv / Math.max(1, p.units) * 100).toFixed(1)}%</span></div>`) })), { int: true, aria: 'Invitaciones por operador' });
+}
+addEventListener('resize', () => { if (!$('#t-graficos').hidden) { clearTimeout(st.rz); st.rz = setTimeout(renderCharts, 150); } });
+
+// ---- CSV de cierre
+function csv() {
+  const r = st.res; if (!r) return; const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const a = ['severidad;regla;hora;barra;operador;detalle', ...r.alerts.map(x => [x.sev, x.rule, hhmm(x.t), x.st, x.op ? x.opName : '', x.msg].map(q).join(';'))].join('\n');
+  const o = ['operador;barra;puntaje;pedidos;ventas;ticket;pedidos_hora;precio_vs_barra;invitaciones;reembolsos;monto_reembolsos;alertas', ...r.ops.map(p => [p.opName, p.st, p.score, p.n, Math.round(p.amt), Math.round(p.avgTicket), (p.rate || 0).toFixed(1), p.priceRel != null ? (p.priceRel * 100).toFixed(0) + '%' : '', p.inv, p.refunds, Math.round(p.refundAmt), p.alerts].map(q).join(';'))].join('\n');
+  const blob = new Blob(['﻿ALERTAS\n' + a + '\n\nOPERADORES\n' + o], { type: 'text/csv;charset=utf-8' });
+  const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `control_${(cfg.name || 'evento').replace(/\W+/g, '_')}_${jornada(cfg.mode === 'live' ? '' : cfg.date).d}.csv`; l.click();
+}
+
+// ---- config
+function openCfg() {
+  const fromRepo = !!st.repo; $('#cKey').disabled = fromRepo; $('#cKeyNote').hidden = !fromRepo;
+  if (fromRepo) $('#cKeyNote').textContent = `Tomada del repositorio: config/${VENUE}.json${st.repo.cached ? ' (copia guardada: el repositorio no respondió)' : ''}. Para cambiarla, editá ese archivo.`;
+  $('#cName').value = cfg.name; $('#cKey').value = fromRepo ? '' : cfg.key; $('#cKey').placeholder = fromRepo ? '•••••• (del repositorio)' : ''; $('#cMode').value = cfg.mode; $('#cDate').value = cfg.date || jornada('').d; $('#cPoll').value = cfg.poll; $('#cExcl').value = cfg.excl;
+  $('#cRfUrl').value = cfg.rfUrl; $('#cEvId').value = cfg.evId; $('#cRfHdr').value = cfg.rfHdr; $('#cRfTok').value = cfg.rfTok; $('#cTgTok').value = cfg.tgTok; $('#cTgChat').value = cfg.tgChat; $('#cTgSev').value = cfg.tgSev; $('#cTgBeat').value = cfg.tgBeat;
+  $('#cThr').value = JSON.stringify(Object.assign({}, ControlEngine.DEF, cfg.thr), null, 1);
+  $('#dCfg').showModal();
+}
+function readCfg() {
+  let thr = {}; try { const t = JSON.parse($('#cThr').value); for (const k in t) if (t[k] !== ControlEngine.DEF[k]) thr[k] = t[k]; } catch { alertBox('Umbrales: JSON inválido, se mantienen los anteriores'); thr = cfg.thr; }
+  return { name: $('#cName').value.trim(), key: st.repo ? cfg.key : $('#cKey').value.trim(), mode: $('#cMode').value, date: $('#cDate').value, poll: +$('#cPoll').value || 20, excl: $('#cExcl').value, tgTok: $('#cTgTok').value.trim(), tgChat: $('#cTgChat').value.trim(), tgSev: $('#cTgSev').value, tgBeat: +$('#cTgBeat').value || 0, thr, rfUrl: $('#cRfUrl').value.trim(), evId: $('#cEvId').value.trim(), rfHdr: $('#cRfHdr').value.trim() || 'Authorization', rfTok: $('#cRfTok').value.trim() };
+}
+function alertBox(m) { $('#status').className = 'pill err'; $('#status').textContent = m; }
+$('#btnCfg').onclick = openCfg;
+$('#btnCfgCancel').onclick = () => $('#dCfg').close();
+$('#btnCfgSave').onclick = () => { cfg = readCfg(); ls.set('cfg', cfg); $('#dCfg').close(); $('#evName').textContent = cfg.name || '—'; };
+$('#btnTgTest').onclick = async () => { const c = readCfg(); const old = cfg; cfg = Object.assign({}, cfg, { tgTok: c.tgTok, tgChat: c.tgChat }); const ok = await tg(`🧪 Prueba del Control de Barras${c.name ? ' — ' + c.name : ''}`); cfg = old; $('#btnTgTest').textContent = ok ? '✓ Enviado' : '✗ Falló (revisá token y chat ID)'; };
+$('#btnStart').onclick = () => st.running ? stop() : start();
+$('#btnCsv').onclick = csv;
+$('#btnBridge').onclick = openBridge;
+$('#bmk').href = 'javascript:' + encodeURIComponent(BRIDGE_CODE);
+$('#bmk').onclick = e => e.preventDefault();
+document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['alertas', 'barras', 'operadores', 'graficos'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'graficos') renderCharts(); });
+['#fRule', '#fSt'].forEach(s => $(s).onchange = renderAlerts); $('#gSt').onchange = renderCharts; $('#fQ').oninput = renderAlerts;
+$('#alerts').onclick = e => { const el = e.target.closest('.ca'); if (el) showAlert(st.res.alerts[+el.dataset.i]); };
+$('#opsT').onclick = e => { const th = e.target.closest('th'); if (th) { const k = th.dataset.k; st.sortDir = st.sort === k ? -st.sortDir : -1; st.sort = k; renderOps(); return; } const tr = e.target.closest('tr[data-op]'); if (tr) showOp(tr.dataset.op, tr.dataset.st); };
+// ---- config del local desde el repositorio (mismo mecanismo que Gestión de Pedidos)
+async function loadVenueConfig() {
+  if (!VENUE) return false;
+  const urls = [];
+  if (/^https?:/.test(location.protocol)) urls.push(`config/${VENUE}.json`);
+  urls.push(`${REPO_CONFIG_BASE}${VENUE}.json`);
+  for (const u of urls) {
+    try {
+      const r = await fetch(`${u}?_=${Date.now()}`, { cache: 'no-store' });
+      if (!r.ok) continue;
+      const c = await r.json(); if (!c.apiKey) continue;
+      st.repo = { apiKey: c.apiKey, apiUrl: c.apiUrl, venueName: c.venueName, cached: false };
+      ls.set('repoCache', { apiKey: c.apiKey, apiUrl: c.apiUrl, venueName: c.venueName });
+      break;
+    } catch (e) { /* probar la siguiente fuente */ }
+  }
+  if (!st.repo) { const c = ls.get('repoCache', null); if (c && c.apiKey) st.repo = Object.assign({ cached: true }, c); }
+  if (!st.repo) { alertBox(`No se encontró config/${VENUE}.json en el repositorio`); return false; }
+  cfg.key = st.repo.apiKey; if (st.repo.apiUrl) API = st.repo.apiUrl.replace(/\/$/, '');
+  if (!cfg.name && st.repo.venueName) cfg.name = st.repo.venueName;
+  if (st.repo.cached) { $('#status').className = 'pill err'; $('#status').textContent = 'config del repositorio offline · usando copia guardada'; }
+  return true;
+}
+(async () => {
+  await loadVenueConfig();
+  $('#evName').textContent = cfg.name || VENUE || '—';
+  document.title = 'Control de Barras — ' + (cfg.name || VENUE || 'Gofun');
+  if (!cfg.key) openCfg();
+  // arranque automático en vivo si ya está configurado (para que la PC del local lo retome tras un reinicio)
+  else if (cfg.mode === 'live' && new URLSearchParams(location.search).get('auto') !== '0') start();
+})();
+})();
+</script>
+</body>
+</html>
