@@ -44,5 +44,5 @@ console.log('corridas', runs, 'ms prom', (cpuSum / runs).toFixed(0), 'ms máx', 
 console.log('estado', { n: st.n, sent: st.sent, res: st.res });
 console.log('mensajes Telegram', tg.length, 'alertas', tg.filter(m => m.text.startsWith('⚠️')).length, 'latidos', tg.filter(m => m.text.startsWith('✅')).length);
 const hh = t => new Date(t - 3 * 3600e3).toISOString().slice(11, 16);
-for (const m of tg.filter(m => !m.text.startsWith('✅')).slice(0, +(process.env.SHOW || 6))) console.log('---', hh(m.at), '\n' + m.text.slice(0, 600));
+for (const m of tg.filter(m => process.env.BEATS || !m.text.startsWith('✅')).slice(0, +(process.env.SHOW || 6))) console.log('---', hh(m.at), '\n' + m.text.slice(0, 600));
 console.log('chunks', db.prepare('SELECT kind, count(*) n, sum(length(data)) b FROM ctl_chunks GROUP BY kind').all());

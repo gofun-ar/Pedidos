@@ -491,7 +491,7 @@ async function runVenue(env, venue, v, now) {
       // primera vez que se analiza esta jornada: si la noche ya venía de antes (deploy o corte), no se manda todo el historial
       s.primed = true;
       if (now - k.first > 30 * 60e3 && fresh.length) {
-        if (await tgSend(env, conf.chat, `ℹ️ ${head}\nMonitoreo automático iniciado con la noche en curso: ${k.orders} pedidos, ${fresh.length} alertas previas (alta ${k.alta} · media ${k.media}). Las nuevas llegan acá; las anteriores están en el panel.${link}`)) { await markSent(fresh); s.sent += fresh.length; }
+        if (await tgSend(env, conf.chat, `ℹ️ ${head}\nMonitoreo automático iniciado con la noche en curso: ${k.orders} pedidos, ${fresh.length} alertas previas (alta ${k.alta} · media ${k.media}). Las nuevas llegan acá; las anteriores están en el panel.`)) { await markSent(fresh); s.sent += fresh.length; }
         res.enviadas = 0; res.previas = fresh.length; return res;
       }
     }
@@ -504,12 +504,12 @@ async function runVenue(env, venue, v, now) {
     if (fresh.length) {
       const lines = fresh.sort((a, b) => SEVN[b.sev] - SEVN[a.sev] || a.t - b.t).slice(0, 8).map(fmtAlert);
       if (fresh.length > 8) lines.push(`…y ${fresh.length - 8} más en el panel`);
-      if (await tgSend(env, conf.chat, `⚠️ ${head}\n\n${lines.join('\n\n')}${link}`)) { await markSent(fresh); s.sent += fresh.length; res.enviadas = fresh.length; }
+      if (await tgSend(env, conf.chat, `⚠️ ${head}\n\n${lines.join('\n\n')}`)) { await markSent(fresh); s.sent += fresh.length; res.enviadas = fresh.length; }
       else res.tgErr = 'no se pudo enviar a Telegram';
     }
     const beat = (+conf.beat || 0) * 60e3;
     if (beat && now - (s.beat || 0) > beat) {
-      if (await tgSend(env, conf.chat, `✅ ${head} · monitoreo activo · ${k.orders} pedidos · ${moneyAR(k.amt)} · alertas ${k.alta}/${k.media}/${k.baja}${s.refErr ? ' · sin reembolsos: ' + s.refErr : ''}`)) s.beat = now;
+      if (await tgSend(env, conf.chat, `✅ ${head} · monitoreo activo · ${k.orders} pedidos · ${moneyAR(k.amt)} · alertas ${k.alta}/${k.media}/${k.baja}${s.refErr ? ' · sin reembolsos: ' + s.refErr : ''}${s.beatLink === win.d ? '' : link}`)) s.beatLink = win.d; s.beat = now;
     }
     return res;
   } catch (e) {
