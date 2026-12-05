@@ -232,7 +232,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
       }
       if (r.type === 'ORDER_REFUND') return { id: r.id, t: Date.parse(r.moment), amt: (r.amount || 0) / 100, op: r.operator, uid: r.user_id, orig: byExt.get(r.original_transaction_id) || null };
       return null;
-    }).filter(Boolean).sort((a, b) => a.t - b.t);
+    }).filter(r => r && r.amt > 0).sort((a, b) => a.t - b.t); // los reembolsos por $0 no tienen impacto: se ignoran
     const isShared = st => !!cfg.sharedCardSt && new RegExp(cfg.sharedCardSt, 'i').test(st || '');
     const refundedIds = new Set(refunds.filter(r => r.orig).map(r => r.orig.id)), refundedIdsAll = refundedIds;
 
