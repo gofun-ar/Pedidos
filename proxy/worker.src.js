@@ -81,7 +81,7 @@ const UA = { 'User-Agent': 'gofun-control/1.0', 'Accept': 'application/json' };
 const jornadaOf = now => { const d = new Date(now - 11 * 3600e3).toISOString().slice(0, 10); const from = Date.parse(d + 'T11:00:00Z'); return { d, from, to: from + 864e5 }; };
 const hhmmAR = t => new Date(t - 3 * 3600e3).toISOString().slice(11, 16);
 const moneyAR = v => '$' + Math.round(v).toLocaleString('es-AR');
-const alertKey = a => [a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.rule === 'Barra en silencio' ? a.t : '')].join('|');
+const alertKey = a => [a.rule === 'Reembolso por corrección' ? 'Reembolso' : a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.rule === 'Barra en silencio' ? a.t : '')].join('|');
 
 function alertsConf(env, venue) {
   let all = {}; try { all = env.ALERTS ? (typeof env.ALERTS === 'string' ? JSON.parse(env.ALERTS) : env.ALERTS) : {}; } catch { all = {}; }
@@ -222,7 +222,9 @@ async function runVenue(env, venue, v, now) {
     const min = SEVN[conf.sev] || 3;
     const { results } = await env.DB.prepare('SELECT k FROM ctl_sent WHERE venue = ? AND jornada = ?').bind(venue, win.d).all();
     const sent = new Set(results.map(r => r.k));
-    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)));
+    // un reembolso espera 10 min antes de avisar: si en ese lapso se vuelve a cobrar a la pulsera es una corrección
+    const holdRef = a => a.rule === 'Reembolso' && now - a.t < (ControlEngine.DEF.refundFixMin || 10) * 60e3;
+    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)) && !holdRef(a));
     // un silencio que ya se avisó EN CURSO no se vuelve a mandar cuando la barra retoma: se marca sin enviar
     const echo = fresh.filter(a => a.rule === 'Barra en silencio' && !a.live && sent.has(alertKey(Object.assign({}, a, { live: true }))));
     fresh = fresh.filter(a => !echo.includes(a));
@@ -239,8 +241,8 @@ async function runVenue(env, venue, v, now) {
         res.enviadas = 0; res.previas = fresh.length; return res;
       }
     }
-    // duplicado ya avisado que después se reembolsó: aviso de "solucionado" (una sola vez)
-    const fixed = out.alerts.filter(a => a.sev === 'ok' && a.rule === 'Posible duplicado' && sent.has(alertKey(a)) && !sent.has(alertKey(a) + '|ok'));
+    // duplicado ya avisado que después se reembolsó, o reembolso avisado que después se volvió a cobrar: aviso de "solucionado" (una sola vez)
+    const fixed = out.alerts.filter(a => a.sev === 'ok' && (a.rule === 'Posible duplicado' || a.rule === 'Reembolso por corrección') && sent.has(alertKey(a)) && !sent.has(alertKey(a) + '|ok'));
     if (fixed.length) {
       const txt = fixed.slice(0, 8).map(a => `✅ Solucionado · ${a.rule} · ${a.st}${a.op ? ' · ' + a.opName : ''}\n${a.msg}`).join('\n\n');
       if (await tgSend(env, conf.chat, `${conf.name} — ${hhmmAR(now)}\n\n${txt}`)) await env.DB.batch(fixed.map(a => env.DB.prepare('INSERT OR IGNORE INTO ctl_sent (venue, jornada, k, t) VALUES (?, ?, ?, ?)').bind(venue, win.d, alertKey(a) + '|ok', now)));

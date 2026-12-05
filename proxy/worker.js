@@ -39,8 +39,9 @@
     liftThr: 2.0, liftMinUnits: 15,
     rhythmThr: 0.5, rhythmMinHours: 1, rhythmMinOps: 3,
     invLiftThr: 3, invMinUnits: 10,
+    sharedCardSt: 'bolet',   // estaciones donde se usa una misma tarjeta para registrar ventas (boletería): sin alertas de pulsera
     refundFixMin: 10,        // reembolso seguido de un nuevo cobro a la misma pulsera en la misma barra = corrección
-    refundLateMin: 30, refundOpMax: 15, refundSellerMax: 4, // reembolsos hechos por un supervisor / ventas reembolsadas de un mismo bartender
+    refundLateMin: 10, refundOpMax: 15, refundSellerMax: 4, // reembolsos hechos por un supervisor / ventas reembolsadas de un mismo bartender
     pinWindowSec: 120,
     regularMinOrders: 8, regularShare: 0.9,
     overrideMinObs: 10,
@@ -119,12 +120,13 @@
       if (r.type === 'ORDER_REFUND') return { id: r.id, t: Date.parse(r.moment), amt: (r.amount || 0) / 100, op: r.operator, uid: r.user_id, orig: byExt.get(r.original_transaction_id) || null };
       return null;
     }).filter(Boolean).sort((a, b) => a.t - b.t);
+    const isShared = st => !!cfg.sharedCardSt && new RegExp(cfg.sharedCardSt, 'i').test(st || '');
     const refundedIds = new Set(refunds.filter(r => r.orig).map(r => r.orig.id)), refundedIdsAll = refundedIds;
 
     // ---- 2. duplicados (si alguno de los dos pedidos tiene reembolso, queda como solucionado)
     const lastBy = new Map(), dupBy = {};
     for (const o of orders) {
-      if (!o.uid || !o.amt) continue;
+      if (!o.uid || !o.amt || isShared(o.st)) continue; // en boletería se usa una misma tarjeta para registrar ventas
       const k = o.uid + '|' + o.op + '|' + o.st + '|' + o.sig + '|' + o.amt; // duplicado = mismo operador + misma pulsera
       const prev = lastBy.get(k);
       const gapS = prev ? (o.t - prev.t) / 1000 : Infinity;
@@ -194,7 +196,7 @@
     }
     for (const k in O) {
       const p = O[k], s = S[p.st];
-      if (p.priceRel != null && p.priceRel < cfg.priceIdxThr) add(p.priceRel < cfg.priceIdxHigh ? 'media' : 'baja', 'Mix barato', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `Precio medio por unidad ${money(p.priceIdx)} vs ${money(p.expIdx)} esperado en ${p.st} para las mismas franjas horarias (${Math.round(p.priceRel * 100)}%)`, []);
+      if (p.priceRel != null && p.priceRel < cfg.priceIdxThr) add('media', 'Mix barato', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `Precio medio por unidad ${money(p.priceIdx)} vs ${money(p.expIdx)} esperado en ${p.st} para las mismas franjas horarias (${Math.round(p.priceRel * 100)}%)`, []);
       if (p.units < cfg.mixMinUnits || s.ops.size < 2 || p.role) continue;
       const restU = s.units - p.units; if (restU < cfg.mixMinUnits) continue;
       for (const prod in p.prod) {
@@ -210,7 +212,7 @@
       const p = O[k], s = S[p.st]; if (p.inv < cfg.invMinUnits) continue;
       const restInvShare = (s.inv - p.inv) / Math.max(1, s.units - p.units);
       const share = p.inv / p.units; const lift = restInvShare > 0 ? share / restInvShare : Infinity;
-      if (lift >= cfg.invLiftThr) add('media', 'Invitaciones concentradas', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `${p.inv} unidades con invitación (${Math.round(share * 100)}% de sus unidades) vs ${(restInvShare * 100).toFixed(1)}% en el resto de ${p.st}`, []);
+      if (lift >= cfg.invLiftThr) add('baja', 'Invitaciones concentradas', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `${p.inv} unidades con invitación (${Math.round(share * 100)}% de sus unidades) vs ${(restInvShare * 100).toFixed(1)}% en el resto de ${p.st}`, []);
     }
 
     // ---- 7. reembolsos
@@ -221,14 +223,21 @@
       (refBy[r.op] = refBy[r.op] || []).push(r);
       if (o) { const p = O[o.st + '|' + o.op]; if (p) { p.refunds++; p.refundAmt += r.amt; } }
       const late = o ? (r.t - o.t) / 60000 : null;
+      // reembolsar con el mismo operador no es alerta (se restringe por configuración).
+      // Alerta si se reembolsa más de 10 min después de la venta o si no se vuelve a cobrar a la misma pulsera.
+      // Si se vuelve a cobrar (misma pulsera, misma barra, hasta 10 min después del reembolso) = corrección (solucionado).
       let sev = 'baja', why = [];
-      if (o && o.op === r.op) { sev = 'alta'; why.push('lo hizo el mismo operador que cobró'); }
-      if (late != null && late > cfg.refundLateMin) { sev = sev === 'alta' ? 'alta' : 'media'; why.push(`${Math.round(late)} min después de la venta`); }
-      if (sev === 'baja' && o && o.uid) {
-        const cands = (uidIdx[o.uid] || []).filter(x => x.id !== o.id && x.st === o.st && x.t > o.t && x.t <= r.t + cfg.refundFixMin * 60000 && !refundedIdsAll.has(x.id));
-        // preferir el cobro posterior al reembolso y del mismo bartender
-        const fix = cands.sort((x, y) => ((y.t >= r.t) - (x.t >= r.t)) || ((y.op === o.op) - (x.op === o.op)) || (x.t - y.t))[0];
-        if (fix) { sev = 'ok'; r.fix = true; const pp = O[o.st + '|' + o.op]; if (pp) pp.refundsFix = (pp.refundsFix || 0) + 1; why.push(`CORRECCIÓN: se volvió a cobrar #${fix.ref} (${fix.lines.map(l => l.q + '× ' + l.n).join(', ')}, ${money(fix.amt)})`); }
+      const fixCands = o && o.uid ? (uidIdx[o.uid] || []).filter(x => x.id !== o.id && x.st === o.st && x.t > o.t && x.t <= r.t + cfg.refundFixMin * 60000 && !refundedIdsAll.has(x.id)) : [];
+      // preferir el cobro posterior al reembolso y del mismo bartender
+      const fix = fixCands.sort((x, y) => ((y.t >= r.t) - (x.t >= r.t)) || ((y.op === o.op) - (x.op === o.op)) || (x.t - y.t))[0];
+      if (fix) {
+        sev = 'ok'; r.fix = true; const pp = O[o.st + '|' + o.op]; if (pp) pp.refundsFix = (pp.refundsFix || 0) + 1;
+        why.push(`CORRECCIÓN: se volvió a cobrar #${fix.ref} (${fix.lines.map(l => l.q + '× ' + l.n).join(', ')}, ${money(fix.amt)})${late != null && late > cfg.refundLateMin ? ` · reembolso a los ${Math.round(late)} min de la venta` : ''}`);
+      } else if (o) {
+        sev = 'media';
+        if (late != null && late > cfg.refundLateMin) why.push(`${Math.round(late)} min después de la venta`);
+        if (cfg.now == null || cfg.now - r.t > cfg.refundFixMin * 60000) why.push('no se volvió a cobrar a la pulsera');
+        else why.push('todavía sin nuevo cobro a la pulsera');
       }
       add(sev, r.fix ? 'Reembolso por corrección' : 'Reembolso', { t: r.t, st, op: r.op }, `${money(r.amt)} reembolsado por ${opName(r.op)}${o ? ` · pedido #${o.ref} de ${opName(o.op)} (${o.lines.map(l => l.q + '× ' + l.n).join(', ')})` : ''}${why.length ? ' · ' + why.join(', ') : ''}`, o ? [o.id] : [], { refund: r.amt });
     }
@@ -250,12 +259,12 @@
 
     // ---- 9. pulsera recurrente con un mismo operador
     const byUid = {};
-    for (const o of orders) if (o.uid) (byUid[o.uid] = byUid[o.uid] || []).push(o);
+    for (const o of orders) if (o.uid && !isShared(o.st)) (byUid[o.uid] = byUid[o.uid] || []).push(o);
     for (const uid in byUid) {
       const os = byUid[uid]; if (os.length < cfg.regularMinOrders) continue;
       const c = {}; os.forEach(o => c[o.op] = (c[o.op] || 0) + 1);
       const [top, n] = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
-      if (n / os.length >= cfg.regularShare) { const last = os[os.length - 1]; add('baja', 'Pulsera recurrente', { t: last.t, st: last.st, op: top }, `Una misma pulsera (${uid.slice(0, 8)}) compró ${n} de ${os.length} veces a este operador, por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id).slice(0, 20), { uid }); }
+      if (n / os.length >= cfg.regularShare) { const last = os[os.length - 1]; add('media', 'Pulsera recurrente', { t: last.t, st: last.st, op: top }, `Una misma pulsera (${uid.slice(0, 8)}) compró ${n} de ${os.length} veces a este operador, por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id).slice(0, 20), { uid }); }
     }
 
     // ---- puntaje por operador
@@ -329,7 +338,7 @@ const UA = { 'User-Agent': 'gofun-control/1.0', 'Accept': 'application/json' };
 const jornadaOf = now => { const d = new Date(now - 11 * 3600e3).toISOString().slice(0, 10); const from = Date.parse(d + 'T11:00:00Z'); return { d, from, to: from + 864e5 }; };
 const hhmmAR = t => new Date(t - 3 * 3600e3).toISOString().slice(11, 16);
 const moneyAR = v => '$' + Math.round(v).toLocaleString('es-AR');
-const alertKey = a => [a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.rule === 'Barra en silencio' ? a.t : '')].join('|');
+const alertKey = a => [a.rule === 'Reembolso por corrección' ? 'Reembolso' : a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.rule === 'Barra en silencio' ? a.t : '')].join('|');
 
 function alertsConf(env, venue) {
   let all = {}; try { all = env.ALERTS ? (typeof env.ALERTS === 'string' ? JSON.parse(env.ALERTS) : env.ALERTS) : {}; } catch { all = {}; }
@@ -470,7 +479,9 @@ async function runVenue(env, venue, v, now) {
     const min = SEVN[conf.sev] || 3;
     const { results } = await env.DB.prepare('SELECT k FROM ctl_sent WHERE venue = ? AND jornada = ?').bind(venue, win.d).all();
     const sent = new Set(results.map(r => r.k));
-    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)));
+    // un reembolso espera 10 min antes de avisar: si en ese lapso se vuelve a cobrar a la pulsera es una corrección
+    const holdRef = a => a.rule === 'Reembolso' && now - a.t < (ControlEngine.DEF.refundFixMin || 10) * 60e3;
+    let fresh = out.alerts.filter(a => SEVN[a.sev] >= min && !sent.has(alertKey(a)) && !holdRef(a));
     // un silencio que ya se avisó EN CURSO no se vuelve a mandar cuando la barra retoma: se marca sin enviar
     const echo = fresh.filter(a => a.rule === 'Barra en silencio' && !a.live && sent.has(alertKey(Object.assign({}, a, { live: true }))));
     fresh = fresh.filter(a => !echo.includes(a));
@@ -487,8 +498,8 @@ async function runVenue(env, venue, v, now) {
         res.enviadas = 0; res.previas = fresh.length; return res;
       }
     }
-    // duplicado ya avisado que después se reembolsó: aviso de "solucionado" (una sola vez)
-    const fixed = out.alerts.filter(a => a.sev === 'ok' && a.rule === 'Posible duplicado' && sent.has(alertKey(a)) && !sent.has(alertKey(a) + '|ok'));
+    // duplicado ya avisado que después se reembolsó, o reembolso avisado que después se volvió a cobrar: aviso de "solucionado" (una sola vez)
+    const fixed = out.alerts.filter(a => a.sev === 'ok' && (a.rule === 'Posible duplicado' || a.rule === 'Reembolso por corrección') && sent.has(alertKey(a)) && !sent.has(alertKey(a) + '|ok'));
     if (fixed.length) {
       const txt = fixed.slice(0, 8).map(a => `✅ Solucionado · ${a.rule} · ${a.st}${a.op ? ' · ' + a.opName : ''}\n${a.msg}`).join('\n\n');
       if (await tgSend(env, conf.chat, `${conf.name} — ${hhmmAR(now)}\n\n${txt}`)) await env.DB.batch(fixed.map(a => env.DB.prepare('INSERT OR IGNORE INTO ctl_sent (venue, jornada, k, t) VALUES (?, ?, ?, ?)').bind(venue, win.d, alertKey(a) + '|ok', now)));
