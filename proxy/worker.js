@@ -27,9 +27,9 @@
 // analyze(rawOrders, rawRefunds, opsMap, cfg) -> {alerts, ops, stations, kpis}
 (function (root) {
   const DEF = {
-    silenceMin: 15,          // minutos sin ventas en una barra activa
-    silenceMinOthers: 20,    // ventas del resto del evento en ese hueco para que cuente
-    silenceExpMedia: 10, silenceExpAlta: 25, // pedidos que la barra 'debería' haber hecho en el hueco, según su ritmo de la hora previa
+    silenceMin: 30,          // minutos sin ventas de un operador mientras su barra sigue vendiendo
+    silenceMinOthers: 15,    // ventas del resto de SU barra en ese hueco para que cuente
+    silenceExpMedia: 15, silenceExpAlta: 30, // pedidos que la barra 'debería' haber hecho en el hueco, según su ritmo de la hora previa
     dupWindowSec: 15,        // misma pulsera + mismo pedido + misma barra (doble cobro / doble pasada)
     dupOpMax: 3,             // duplicados del mismo operador para escalar
     dupSolvedWindowSec: 600, // par idéntico con reembolso dentro de este lapso = duplicado solucionado
@@ -140,30 +140,20 @@
     }
     for (const op in dupBy) if (dupBy[op].length >= cfg.dupOpMax) { const os = dupBy[op], l = os[os.length - 1]; add('alta', 'Duplicados repetidos', l, `${os.length} cobros duplicados en la noche por ${money(os.reduce((a, o) => a + o.amt, 0))}`, os.map(o => o.id)); }
 
-    // ---- 3. silencios por barra
-    const allTs = orders.map(o => o.t);
-    // pedidos esperados en un hueco = ventas de la barra en la hora previa × minutos del hueco / 60
+    // ---- 3. silencios por operador, contra el resto de su barra
+    // Solo huecos cerrados: si el operador no vuelve a vender es porque terminó su turno (no es alerta).
+    // Hueco = X min sin ventas mientras el resto de su barra siguió vendiendo y, a su ritmo de la hora previa, debería haber hecho ~N pedidos.
     const expected = (ts, i, gapMin) => { let c = 0; for (let j = i; j >= 0 && ts[i] - ts[j] <= 3600e3; j--) c++; return c * gapMin / 60; };
-    const countBetween = (a, b) => { let lo = 0, hi = allTs.length; while (lo < hi) { const m = (lo + hi) >> 1; allTs[m] <= a ? lo = m + 1 : hi = m; } let c = 0; for (let i = lo; i < allTs.length && allTs[i] < b; i++) c++; return c; };
-    for (const st in S) {
-      const ts = S[st].ts; if (ts.length < 30) continue;
+    const stTs = {}; for (const o of orders) (stTs[o.st] = stTs[o.st] || []).push(o);
+    const peersBetween = (st, op, a, b) => { let c = 0; for (const o of stTs[st] || []) { if (o.t <= a) continue; if (o.t >= b) break; if (o.op !== op) c++; } return c; };
+    for (const k in O) {
+      const p = O[k], ts = p.ts; if (ts.length < 20) continue;
       for (let i = 1; i < ts.length; i++) {
-        const gap = (ts[i] - ts[i - 1]) / 60000;
-        if (gap >= cfg.silenceMin) {
-          const others = countBetween(ts[i - 1], ts[i]), exp = expected(ts, i - 1, gap);
-          if (others >= cfg.silenceMinOthers && exp >= cfg.silenceExpMedia) {
-            const fake = { t: ts[i - 1], st, op: null };
-            add(exp >= cfg.silenceExpAlta ? 'alta' : 'media', 'Barra en silencio', fake, `${st} sin ventas ${Math.round(gap)} min (${hhmm(ts[i - 1])}–${hhmm(ts[i])}); a su ritmo previo debería haber hecho ~${Math.round(exp)} pedidos. El resto vendió ${others}`, [], { tEnd: ts[i] });
-          }
-        }
+        const gap = (ts[i] - ts[i - 1]) / 60000; if (gap < cfg.silenceMin) continue;
+        const peers = peersBetween(p.st, p.op, ts[i - 1], ts[i]), exp = expected(ts, i - 1, gap);
+        if (peers >= cfg.silenceMinOthers && exp >= cfg.silenceExpMedia)
+          add(exp >= cfg.silenceExpAlta ? 'alta' : 'media', 'Operador en silencio', { t: ts[i - 1], st: p.st, op: p.op }, `Sin ventas ${Math.round(gap)} min (${hhmm(ts[i - 1])}–${hhmm(ts[i])}) y después volvió a vender; a su ritmo previo debería haber hecho ~${Math.round(exp)} pedidos. El resto de ${p.st} vendió ${peers}`, [], { tEnd: ts[i] });
       }
-    }
-
-    // silencio en curso (modo en vivo): la barra no vende desde hace X min y el resto sí
-    if (cfg.now) for (const st in S) {
-      const ts = S[st].ts; if (ts.length < 30) continue;
-      const last = ts[ts.length - 1], gap = (cfg.now - last) / 60000;
-      if (gap >= cfg.silenceMin) { const others = countBetween(last, cfg.now), exp = expected(ts, ts.length - 1, gap); if (others >= cfg.silenceMinOthers && exp >= cfg.silenceExpMedia) add(exp >= cfg.silenceExpAlta ? 'alta' : 'media', 'Barra en silencio', { t: last, st, op: null }, `${st} sin ventas hace ${Math.round(gap)} min (última ${hhmm(last)}); a su ritmo previo debería llevar ~${Math.round(exp)} pedidos. EN CURSO`, [], { live: true }); }
     }
 
     // ---- 4. horas activas y ritmo
@@ -194,9 +184,16 @@
       if (topShare >= cfg.roleShare) { p.role = Object.entries(p.prod).sort((a, b) => b[1] - a[1])[0][0]; continue; } // rol especial (solo fraperas, solo tarjetas…)
       const exp = expRev[k] / expU[k]; p.expIdx = exp; p.priceRel = exp ? p.priceIdx / exp : 1;
     }
+    // desvío sostenido: además del acumulado, la última hora del operador (2 franjas de 30 min) tiene que estar por debajo del umbral
+    const opB = {}; for (const ko in OB) { const x = OB[ko]; if (!x.u) continue; (opB[x.st + '|' + x.op] = opB[x.st + '|' + x.op] || []).push(x); }
+    const sustained = k => { const arr = (opB[k] || []).sort((a, b) => a.b - b.b); if (!arr.length) return false; const bL = arr[arr.length - 1].b;
+      let r = 0, u = 0, er = 0, eu = 0, nb = 0;
+      for (const x of arr) { if (x.b <= bL - 2) continue; const s = SB[x.st + '|' + x.b], ru = s.u - x.u; r += x.rev; u += x.u; nb++; if (ru >= 10) { er += x.u * (s.rev - x.rev) / ru; eu += x.u; } }
+      if (nb < 2 || u < cfg.mixMinUnits / 3 || !eu || !er) return false;
+      return (r / u) / (er / eu) < cfg.priceIdxThr; };
     for (const k in O) {
       const p = O[k], s = S[p.st];
-      if (p.priceRel != null && p.priceRel < cfg.priceIdxThr) add('media', 'Mix barato', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `Precio medio por unidad ${money(p.priceIdx)} vs ${money(p.expIdx)} esperado en ${p.st} para las mismas franjas horarias (${Math.round(p.priceRel * 100)}%)`, []);
+      if (p.priceRel != null && p.priceRel < cfg.priceIdxThr && sustained(k)) add('media', 'Mix barato', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `Precio medio por unidad ${money(p.priceIdx)} vs ${money(p.expIdx)} esperado en ${p.st} para las mismas franjas horarias (${Math.round(p.priceRel * 100)}%); el desvío se mantiene en la última hora`, []);
       if (p.units < cfg.mixMinUnits || s.ops.size < 2 || p.role) continue;
       const restU = s.units - p.units; if (restU < cfg.mixMinUnits) continue;
       for (const prod in p.prod) {
