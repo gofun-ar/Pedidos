@@ -10,6 +10,11 @@
 header{display:flex;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5;flex-wrap:wrap}
 h1{font-size:16px;margin:0 8px 0 0}.pill{padding:3px 10px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--mut)}
 .pill.live{color:var(--ok);border-color:var(--ok)}.pill.err{color:var(--alta);border-color:var(--alta)}
+#status{font-size:0;width:14px;height:14px;padding:0;border:0;border-radius:50%;background:var(--mut);cursor:pointer;flex:none}#status.live{background:var(--ok);box-shadow:0 0 8px var(--ok)}#status.err{background:var(--alta);box-shadow:0 0 8px var(--alta)}
+.stsel{position:relative}.stsel>button{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stpop{position:absolute;top:calc(100% + 4px);left:0;z-index:40;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px;min-width:220px;max-height:60vh;overflow:auto;box-shadow:0 8px 24px #0008}
+.stpop label{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}.stpop label:hover{background:#ffffff0d}.stpop input{width:16px;height:16px;accent-color:#2b5cff}
+.stpop .all{border-bottom:1px solid var(--line);margin-bottom:4px;padding-bottom:9px}
 button,select,input{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit}
 button{cursor:pointer}button.pri{background:#2b5cff;border-color:#2b5cff}button:hover{filter:brightness(1.15)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:12px 16px}
@@ -62,7 +67,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 8px;b
 @media(max-width:900px){.lvwrap{grid-template-columns:1fr}.lvcol.done{position:static}.lvcol.done .list{max-height:320px}}
 .tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;margin:4px 4px 0 0;border:1px solid currentColor}
 .tag.inv{color:#b8a6ff}.tag.ref{color:var(--alta)}.tag.fix{color:var(--ok)}.tag.alta{color:var(--alta)}.tag.media{color:var(--media)}.tag.baja{color:var(--baja)}
-@media(max-width:600px){.lvgrid{grid-template-columns:1fr}#gStation{max-width:46vw}}
+@media(max-width:600px){.lvgrid{grid-template-columns:1fr}.stsel>button{max-width:46vw}}
 /* gráficos */
 .viz{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--grid:#2a2f37;--axis:#8b929c}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:12px}
@@ -85,9 +90,8 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
 <header>
   <h1>Control de Barras</h1>
   <span class="pill" id="evName">—</span>
-  <select id="gStation" title="Filtra todas las pestañas por estación"><option value="">Todas las estaciones</option></select>
-  <span class="pill" id="status">detenido</span>
-  <span class="pill" id="refStatus" title="Reembolsos">reembolsos: —</span>
+  <div class="stsel"><button id="gStation" title="Filtra todas las pestañas por barra">Todas las barras ▾</button><div class="stpop" id="stPop" hidden></div></div>
+  <span class="pill" id="status" title="detenido" role="status">detenido</span>
   <span style="flex:1"></span>
   <button class="pri" id="btnStart">▶ Iniciar</button>
   <button id="btnCsv">⬇ Cierre (CSV)</button>
@@ -522,7 +526,7 @@ async function tick(win) {
     await pullOrders(win);
     if (cfg.mode !== 'live' || !st.refAt || Date.now() - st.refAt > 60000) { st.refAt = Date.now(); await pullRefunds(win); }
     await recompute();
-    $('#status').textContent = (cfg.mode === 'live' ? 'en vivo · ' : 'noche ' + win.d + ' · ') + 'act. ' + hhmm(Date.now());
+    $('#status').textContent = (cfg.mode === 'live' ? 'en vivo' : 'noche ' + win.d) + ' · última consulta ' + hhmm(Date.now());
   } catch (e) { $('#status').className = 'pill err'; $('#status').textContent = 'error: ' + e.message; console.error(e); }
   if (st.running && cfg.mode === 'live') st.timer = setTimeout(() => tick(win), Math.max(5, +cfg.poll || 20) * 1000);
 }
@@ -544,14 +548,12 @@ function stop() { st.running = false; clearTimeout(st.timer); clearInterval(st.o
 function render() {
   const r = st.res; if (!r) return; const k = r.kpis;
   $('#evName').textContent = cfg.name || 'Evento';
-  $('#refStatus').textContent = st.refOk === false ? 'reembolsos: sin acceso (' + st.refErr + ')' : st.refOk == null ? 'reembolsos: —' : `reembolsos: ${k.refunds} · ${money(k.refundAmt)}`;
-  $('#refStatus').className = 'pill' + (st.refOk === false ? ' err' : '');
-  const sts = r.stations.map(s => s.st).sort(); fill('#gStation', sts, 'Todas las estaciones');
-  const f = STF(), sx = f ? r.stations.find(s => s.st === f) : null, al = r.alerts.filter(a => !f || a.st === f);
-  const kk = f ? { amt: sx ? sx.amt : 0, orders: sx ? sx.n : 0, ops: sx ? sx.ops : 0, last: sx ? sx.last : null } : k;
+  stFill(r.stations.map(s => s.st).sort());
+  const f = SEL.size > 0, sx = r.stations.filter(s => inSt(s.st)), al = r.alerts.filter(a => inSt(a.st));
+  const kk = f ? { amt: sx.reduce((a, s) => a + s.amt, 0), orders: sx.reduce((a, s) => a + s.n, 0), ops: new Set(r.ops.filter(p => inSt(p.st)).map(p => p.op)).size, last: sx.length ? Math.max(...sx.map(s => s.last)) : null } : k;
   const cnt = s => al.filter(a => a.sev === s).length;
   $('#kpis').innerHTML = [
-    ['Ventas' + (f ? ' · ' + f : ''), money(kk.amt)], ['Pedidos', kk.orders.toLocaleString('es-AR')], ['Operadores', kk.ops], ['Último pedido', hhmm(kk.last)],
+    ['Ventas' + (f ? ' · ' + stLabel() : ''), money(kk.amt)], ['Pedidos', kk.orders.toLocaleString('es-AR')], ['Operadores', kk.ops], ['Último pedido', hhmm(kk.last)],
     ['Alertas altas', cnt('alta'), 'alta'], ['Alertas medias', cnt('media'), 'media'], ['Alertas bajas', cnt('baja'), 'baja'], ['Solucionadas', cnt('ok'), 'ok'],
   ].map(([l, v, c]) => `<div class="kpi ${c || ''}"><b>${v}</b><span>${esc(l)}</span></div>`).join('');
   // filtros
@@ -559,12 +561,23 @@ function render() {
   fill('#fRule', rules, 'Todas las reglas');
   renderAlerts(); renderBars(); renderOps(); if (!$('#t-graficos').hidden) renderCharts(); if (!$('#t-envivo').hidden) renderLive();
 }
-const STF = () => $('#gStation').value; // filtro global de estación
+// ---- filtro global de barras (selección múltiple; vacío = todas). Se recuerda en este dispositivo.
+const SEL = new Set(ls.get('sts', []));
+const inSt = s => !SEL.size || SEL.has(s);
+const stLabel = () => SEL.size === 0 ? 'Todas las barras' : SEL.size === 1 ? [...SEL][0] : SEL.size + ' barras';
+let stAll = [];
+function stFill(names) {
+  stAll = names; const key = names.join('|'); $('#gStation').textContent = stLabel() + ' ▾';
+  if ($('#stPop').dataset.k === key && !$('#stPop').hidden) return; // no redibujar mientras se tilda
+  $('#stPop').dataset.k = key;
+  $('#stPop').innerHTML = `<label class="all"><input type="checkbox" data-all ${SEL.size ? '' : 'checked'}>Todas las barras</label>` + names.map(n => `<label><input type="checkbox" value="${esc(n)}" ${SEL.has(n) ? 'checked' : ''}>${esc(n)}</label>`).join('');
+}
+function stChanged() { ls.set('sts', [...SEL]); $('#fRule').value = ''; $('#stPop').dataset.k = ''; stFill(stAll); render(); renderLive(); }
 function fill(sel, vals, first) { const el = $(sel), cur = el.value; el.innerHTML = `<option value="">${first}</option>` + vals.map(v => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join(''); }
 function renderAlerts() {
   const r = st.res; if (!r) return;
-  const fr = $('#fRule').value, fst = STF(), q = $('#fQ').value.toLowerCase();
-  const list = r.alerts.filter(a => (!fr || a.rule === fr) && (!fst || a.st === fst) && (!q || (a.opName + ' ' + a.msg).toLowerCase().includes(q)));
+  const fr = $('#fRule').value, q = $('#fQ').value.toLowerCase();
+  const list = r.alerts.filter(a => (!fr || a.rule === fr) && inSt(a.st) && (!q || (a.opName + ' ' + a.msg).toLowerCase().includes(q)));
   const idx = new Map(r.alerts.map((a, i) => [a, i]));
   const card = a => `<div class="ca ${a.sev}${st.seen.has(alertKey(a)) ? '' : ' new'}" data-i="${idx.get(a)}"><div class="h"><span>${hhmm(a.t)} · ${esc(a.st)}</span>${a.op ? `<span>${esc(a.opName)}</span>` : ''}</div><div class="r">${esc(a.rule)}</div><div class="m">${esc(a.msg)}</div></div>`;
   $('#alerts').innerHTML = [['alta', 'Alta'], ['media', 'Media'], ['baja', 'Baja'], ['ok', 'Solucionado']].map(([s, l]) => {
@@ -575,7 +588,7 @@ function renderAlerts() {
 }
 function renderBars() {
   const r = st.res, now = cfg.mode === 'live' ? Date.now() : r.kpis.last, silence = (r.cfg.silenceMin || 15) * 60000;
-  $('#bars').innerHTML = r.stations.filter(s => !STF() || s.st === STF()).map(s => {
+  $('#bars').innerHTML = r.stations.filter(s => inSt(s.st)).map(s => {
     const al = r.alerts.filter(a => a.st === s.st), hi = al.some(a => a.sev === 'alta'), md = al.some(a => a.sev === 'media');
     const idle = now - s.last; const cls = hi || idle > silence * 2 ? 'bad' : (md || idle > silence ? 'warn' : '');
     return `<div class="bar ${cls}"><h3>${esc(s.st)}</h3>
@@ -587,7 +600,7 @@ function renderBars() {
 }
 const COLS = [['opName', 'Operador'], ['st', 'Barra'], ['score', 'Puntaje'], ['n', 'Pedidos'], ['amt', 'Ventas'], ['avgTicket', 'Ticket'], ['rate', 'Ped./h'], ['priceRel', 'Precio vs barra'], ['inv', 'Invit.'], ['refunds', 'Reemb.'], ['alerts', 'Alertas']];
 function renderOps() {
-  const r = st.res; const rows = r.ops.filter(p => !STF() || p.st === STF()).sort((a, b) => { const x = a[st.sort] ?? -1, y = b[st.sort] ?? -1; return (x > y ? 1 : x < y ? -1 : 0) * st.sortDir; });
+  const r = st.res; const rows = r.ops.filter(p => inSt(p.st)).sort((a, b) => { const x = a[st.sort] ?? -1, y = b[st.sort] ?? -1; return (x > y ? 1 : x < y ? -1 : 0) * st.sortDir; });
   $('#opsT').innerHTML = `<thead><tr>${COLS.map(([k, l]) => `<th data-k="${k}">${l}${st.sort === k ? (st.sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead><tbody>` + rows.map(p => {
     const dot = p.score >= 3 ? 'alta' : p.score >= 2 ? 'media' : '';
     return `<tr data-op="${esc(p.op)}" data-st="${esc(p.st)}" style="cursor:pointer"><td><span class="dot ${dot}"></span>${esc(p.opName)}${p.role ? ` <span class="mut">(${esc(p.role)})</span>` : ''}</td><td>${esc(p.st)}</td><td>${p.score}</td><td>${p.n}</td><td>${money(p.amt)}</td><td>${money(p.avgTicket)}</td><td>${(p.rate || 0).toFixed(0)}</td><td class="${p.priceRel != null && p.priceRel < (r.cfg.priceIdxThr || .8) ? 'low' : ''}">${p.priceRel != null ? Math.round(p.priceRel * 100) + '%' : '—'}</td><td>${p.inv}</td><td>${p.refunds ? p.refunds + ' · ' + money(p.refundAmt) : '0'}</td><td>${p.alerts}</td></tr>`;
@@ -596,14 +609,14 @@ function renderOps() {
 // ---- En vivo: pedidos como tarjetas para control presencial
 function renderLive() {
   const r = st.res; if (!r) return;
-  const f = STF(), q = $('#lvQ').value.toLowerCase().trim(), mode = $('#lvF').value;
+  const q = $('#lvQ').value.toLowerCase().trim(), mode = $('#lvF').value;
   const now = cfg.mode === 'live' ? Date.now() : r.kpis.last;
   // pedidos con alertas y reembolsados
   const alBy = new Map(); for (const a of r.alerts) for (const id of a.ev || []) { (alBy.get(id) || alBy.set(id, []).get(id)).push(a); }
   const byExt = new Map(); for (const o of st.orders.values()) for (const p of o.order_payments || []) byExt.set(p.external_id, o.id);
   const refd = new Set(); for (const x of st.refunds.values()) { const id = x.original_transaction_id ? byExt.get(x.original_transaction_id) : x.order_id; if (id) refd.add(id); }
   let os = [...st.orders.values()].map(ControlEngine.norm).filter(o => o.units > 0 || o.amt > 0);
-  if (f) os = os.filter(o => o.st === f);
+  if (SEL.size) os = os.filter(o => inSt(o.st));
   if (mode === 'al') os = os.filter(o => alBy.has(o.id)); else if (mode === 'inv') os = os.filter(o => o.lines.some(l => l.inv)); else if (mode === 'ref') os = os.filter(o => refd.has(o.id));
   if (q) os = os.filter(o => ((st.ops[o.op]?.n || '') + ' ' + o.lines.map(l => l.n).join(' ') + ' #' + o.ref).toLowerCase().includes(q));
   os.sort((a, b) => b.t - a.t);
@@ -737,22 +750,22 @@ function lines(el, xs, series, o = {}) {
 
 function renderCharts() {
   const r = st.res; if (!r) return;
-  const fst = STF(), colors = stColor();
+  const one = SEL.size === 1, colors = stColor();
   // 1) ventas por hora por barra (hora ART)
   const hourOf = t => Math.floor((t - 3 * 3600e3) / 1800e3); // franjas de 30 min, hora ART
   const os = [...st.orders.values()].map(ControlEngine.norm);
   if (os.length) {
     const h0 = Math.min(...os.map(o => hourOf(o.t))), h1 = Math.max(...os.map(o => hourOf(o.t)));
     const xs = []; for (let h = h0; h <= h1; h++) { const hh = ((Math.floor(h / 2) % 24) + 24) % 24; xs.push(String(hh).padStart(2, '0') + (h % 2 ? ':30' : ':00')); }
-    const names = Object.keys(colors).filter(n => !fst || n === fst);
+    const names = Object.keys(colors).filter(n => inSt(n));
     const series = names.map(n => ({ n, c: colors[n], v: xs.map(() => 0) }));
     const sIdx = Object.fromEntries(series.map((s, i) => [s.n, i]));
     for (const o of os) if (sIdx[o.st] != null) series[sIdx[o.st]].v[hourOf(o.t) - h0] += o.amt;
     legend('#lgHour', series.map(s => [s.n, s.c]));
     lines('#cHour', xs, series, { aria: 'Ventas por hora por barra' });
   }
-  const ops = r.ops.filter(p => !fst || p.st === fst);
-  const lab = p => [p.opName, fst ? '' : '· ' + p.st];
+  const ops = r.ops.filter(p => inSt(p.st));
+  const lab = p => [p.opName, one ? '' : '· ' + p.st];
   const opTip = (p, extra) => `<b>${esc(p.opName)}</b><div class="mut">${esc(p.st)}</div>${extra}`;
   const med = a => { const s = a.filter(v => v != null).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
   // 2) pedidos por hora activa
@@ -816,7 +829,13 @@ $('#btnStart').onclick = () => st.running ? stop() : start();
 $('#btnCsv').onclick = csv;
 document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['alertas', 'envivo', 'barras', 'operadores', 'graficos'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'graficos') renderCharts(); if (a.dataset.t === 'envivo') renderLive(); });
 $('#fRule').onchange = renderAlerts; $('#fQ').oninput = renderAlerts;
-$('#gStation').onchange = () => { $('#fRule').value = ''; render(); renderLive(); };
+$('#gStation').onclick = e => { e.stopPropagation(); $('#stPop').hidden = !$('#stPop').hidden; };
+$('#stPop').onclick = e => e.stopPropagation();
+$('#stPop').onchange = e => { const c = e.target; if (c.dataset.all !== undefined) SEL.clear(); else if (c.checked) SEL.add(c.value); else SEL.delete(c.value); stChanged(); };
+document.addEventListener('click', () => { $('#stPop').hidden = true; });
+// indicador de estado: solo el punto; el detalle se ve tocándolo
+new MutationObserver(() => { $('#status').title = $('#status').textContent; }).observe($('#status'), { childList: true, characterData: true, subtree: true });
+$('#status').onclick = () => { $('#evBody').innerHTML = `<h3 style="margin-top:0">Estado</h3><p>${esc($('#status').textContent)}</p>${st.refOk === false ? `<p class="mut">Reembolsos sin acceso: ${esc(st.refErr)}</p>` : st.res ? `<p class="mut">Reembolsos: ${st.res.kpis.refunds} · ${money(st.res.kpis.refundAmt)}</p>` : ''}`; $('#dEv').showModal(); };
 $('#lvQ').oninput = renderLive; $('#lvF').onchange = renderLive;
 $('#live').onclick = e => { const b = e.target.closest('[data-ok]'); if (b) { e.stopPropagation(); ctlMark(b.dataset.ok); return; } const el = e.target.closest('.lv'); if (!el) return; $('#evBody').innerHTML = '<h3 style="margin-top:0">Pedido</h3>' + orderHtml(st.orders.get(el.dataset.id)); $('#dEv').showModal(); };
 $('#liveDone').onclick = e => { const el = e.target.closest('.lvc'); if (!el) return; const id = el.dataset.id, c = ctlMap().m[id];
@@ -851,19 +870,15 @@ async function loadVenueConfig() {
   if (st.repo.cached) { $('#status').className = 'pill err'; $('#status').textContent = 'config del repositorio offline · usando copia guardada'; }
   return true;
 }
-// ---- sin ?v=: elegir local (así siempre se usa el intermediario y los reembolsos funcionan en cualquier dispositivo)
-async function venuePicker() {
-  let list = ['jet', 'jones', 'lacity', 'lamagica', 'rocabruja', 'tokyo'];
-  try { const r = await fetch('https://api.github.com/repos/gofun-ar/pedidos/contents/config'); if (r.ok) list = (await r.json()).map(f => f.name.replace(/\.json$/, '')).filter(Boolean); } catch (e) {}
-  const names = await Promise.all(list.map(async v => { try { const c = await (await fetch(`${/^https?:/.test(location.protocol) ? '' : REPO_CONFIG_BASE.replace('config/', '')}config/${v}.json`)).json(); return [v, c.venueName || v]; } catch { return [v, v]; } }));
+// ---- sin ?v=: no se muestra ningún local; cada local entra solo con su link
+function noVenue() {
   const box = document.createElement('div');
-  box.style.cssText = 'position:fixed;inset:0;background:var(--bg);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px';
-  box.innerHTML = `<div style="max-width:420px;width:100%"><h2 style="margin:0 0 6px">Control de Barras</h2><p class="mut" style="margin:0 0 16px">Elegí el local</p>` +
-    names.map(([v, n]) => `<a href="?v=${encodeURIComponent(v)}" style="display:block;padding:14px 16px;margin-bottom:8px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--tx);text-decoration:none;font-size:16px">${esc(n)}</a>`).join('') + `</div>`;
+  box.style.cssText = 'position:fixed;inset:0;background:var(--bg);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center';
+  box.innerHTML = '<div style="max-width:380px"><h2 style="margin:0 0 8px">Control de Barras</h2><p class="mut">Link incompleto. Abrí el link que te pasaron para tu local.</p></div>';
   document.body.appendChild(box);
 }
 (async () => {
-  if (!VENUE) { venuePicker(); return; }
+  if (!VENUE) { noVenue(); return; }
   await loadVenueConfig();
   $('#evName').textContent = cfg.name || VENUE || '—';
   document.title = 'Control de Barras — ' + (cfg.name || VENUE || 'Gofun');
