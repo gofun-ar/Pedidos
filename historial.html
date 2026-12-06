@@ -65,7 +65,7 @@ td.l small{color:var(--mut)}tr:hover td{background:#ffffff08}tr:hover td.l{backg
   <section id="t-bar" hidden>
     <div class="row"><select id="barBar"><option value="">Todas las barras</option></select><span style="flex:1"></span><button id="csvBar">⬇ CSV</button></div>
     <div class="tw" id="barT"></div>
-    <p class="note">Una fila por noche y barra: base para cruzar con los faltantes de Wisk de esa barra esa noche.</p>
+    <p class="note">Una fila por noche y barra, con el faltante de Wisk de esa barra esa noche cuando el local hizo el inventario diario. Las noches sin inventario diario quedan para el resumen semanal de Wisk.</p>
   </section>
 </main>
 </div>
@@ -101,8 +101,8 @@ async function get(tabla) {
 async function load() {
   $('#st').className = 'st'; $('#st').textContent = 'cargando…';
   try {
-    const [operadores, noche, barras] = await Promise.all([get('operadores'), get('noche'), get('barras')]);
-    D = { operadores, noche: noche.filter(n => n.pedidos > 0), barras }; D.todas = noche; // las noches en cero solo marcan que ya se buscaron
+    const [operadores, noche, barras, wisk] = await Promise.all([get('operadores'), get('noche'), get('barras'), get('wisk').catch(() => [])]);
+    D = { operadores, noche: noche.filter(n => n.pedidos > 0), barras }; D.todas = noche; D.wisk = wisk; // las noches en cero solo marcan que ya se buscaron
     const vs = [...new Set(noche.map(n => n.venue))].sort();
     $('#venues').innerHTML = vs.map(v => `<span class="chip${!selV.size || selV.has(v) ? ' on' : ''}" data-v="${v}">${esc(vName(v))}</span>`).join('');
     $('#st').textContent = `${noche.length} noches · ${vs.length} locales`;
@@ -212,11 +212,18 @@ function renderLoc() {
     series.map(s => `<tr><td class="l">${esc(vName(s.v))}</td>${s.vals.map(v => `<td style="${h(v)}">${v == null ? '<span class="mut">·</span>' : m.fmt(v)}</td>`).join('')}<td><b>${m.fmt(m.f(G.get(s.v).tot))}</b></td><td>${trend(s.vals, m.bad)}</td></tr>`).join('') + '</tbody></table>';
 }
 // ---------- noches y barras
-function barRows() { const fb = $('#barBar').value; return D.barras.filter(b => inV(b.venue) && (!fb || b.barra === fb)).sort((a, b) => b.jornada.localeCompare(a.jornada) || a.venue.localeCompare(b.venue) || a.barra.localeCompare(b.barra, 'es', { numeric: true })); }
+const wkKey = (v, j, b) => v + '|' + j + '|' + String(b || '').toLowerCase().trim();
+function barRows() {
+  const fb = $('#barBar').value, W = new Map((D.wisk || []).map(w => [wkKey(w.venue, w.jornada, w.barra), w]));
+  const base = D.barras.map(b => Object.assign({}, b, { wk: W.get(wkKey(b.venue, b.jornada, b.barra)) || null }));
+  const seen = new Set(base.map(b => wkKey(b.venue, b.jornada, b.barra)));
+  // faltantes de Wisk en zonas sin ventas en Gofun esa noche (o el total del local cuando no hay detalle por barra)
+  for (const w of D.wisk || []) if (!seen.has(wkKey(w.venue, w.jornada, w.barra))) base.push({ venue: w.venue, jornada: w.jornada, barra: w.barra, ventas: 0, pedidos: 0, operadores: 0, alta: 0, media: 0, baja: 0, reembolsos: 0, monto_reemb: 0, invitaciones: 0, controlados: 0, wk: w });
+  return base.filter(b => inV(b.venue) && (!fb || b.barra === fb)).sort((a, b) => b.jornada.localeCompare(a.jornada) || a.venue.localeCompare(b.venue) || a.barra.localeCompare(b.barra, 'es', { numeric: true })); }
 function renderBar() {
   const rows = barRows(), hA = heat(rows.map(b => b.alta + b.media), 1);
-  $('#barT').innerHTML = `<table><thead><tr><th class="l">Noche</th><th>Local</th><th style="text-align:left">Barra</th><th>Ventas</th><th>Pedidos</th><th>Operadores</th><th>Alta</th><th>Media</th><th>Baja</th><th>Reembolsos</th><th>$ reembolsado</th><th>Invitaciones</th><th>Controlados</th><th>Horario</th></tr></thead><tbody>` +
-    rows.map(b => `<tr><td class="l">${dia(b.jornada)} ${fmtSem(b.jornada)}</td><td>${esc(vName(b.venue))}</td><td style="text-align:left">${esc(b.barra)}</td><td>${money(b.ventas)}</td><td>${num(b.pedidos)}</td><td>${b.operadores}</td><td style="${hA(b.alta + b.media)};color:${b.alta ? 'var(--alta)' : ''}">${b.alta}</td><td>${b.media}</td><td class="mut">${b.baja}</td><td>${b.reembolsos}</td><td>${money(b.monto_reemb)}</td><td>${b.invitaciones}</td><td>${b.pedidos ? pct(b.controlados / b.pedidos) : '—'}</td><td class="mut">${esc(b.primera || '')}–${esc(b.ultima || '')}</td></tr>`).join('') + '</tbody></table>' +
+  $('#barT').innerHTML = `<table><thead><tr><th class="l">Noche</th><th>Local</th><th style="text-align:left">Barra</th><th>Ventas</th><th>Pedidos</th><th>Operadores</th><th>Alta</th><th>Media</th><th>Baja</th><th>Reembolsos</th><th>$ reembolsado</th><th>Invitaciones</th><th>Controlados</th><th>Faltante Wisk</th><th>Neto Wisk</th><th style="text-align:left">Detalle Wisk</th></tr></thead><tbody>` +
+    rows.map(b => `<tr><td class="l">${dia(b.jornada)} ${fmtSem(b.jornada)}</td><td>${esc(vName(b.venue))}</td><td style="text-align:left">${esc(b.barra)}</td><td>${money(b.ventas)}</td><td>${num(b.pedidos)}</td><td>${b.operadores}</td><td style="${hA(b.alta + b.media)};color:${b.alta ? 'var(--alta)' : ''}">${b.alta}</td><td>${b.media}</td><td class="mut">${b.baja}</td><td>${b.reembolsos}</td><td>${money(b.monto_reemb)}</td><td>${b.invitaciones}</td><td>${b.pedidos ? pct(b.controlados / b.pedidos) : '—'}</td><td style="${b.wk && b.wk.faltante < 0 ? 'color:var(--alta)' : ''}">${b.wk && b.wk.faltante != null ? money(b.wk.faltante) : '<span class="mut">·</span>'}</td><td>${b.wk && b.wk.neto != null ? money(b.wk.neto) : ''}</td><td style="text-align:left;white-space:normal;min-width:220px" class="mut">${b.wk ? esc(b.wk.detalle || '') + (b.wk.noches && b.wk.noches.includes(',') ? ' <i>(período de varias noches: ' + esc(b.wk.noches) + ')</i>' : '') : ''}</td></tr>`).join('') + '</tbody></table>' +
     (rows.length ? '' : '<p class="mut" style="padding:10px">Sin datos.</p>');
 }
 function render() {
@@ -232,7 +239,7 @@ function dl(name, head, rows) {
 }
 $('#csvOps').onclick = () => { const W = weeks(); dl(`operadores_${$('#opMetric').value}.csv`, ['local', 'operador', ...W.map(w => 'sem ' + w), 'periodo', 'noches'], opsRows.map(({ g }) => [vName(g.venue), g.name, ...g.vals, g.total, g.tot.noches.size])); };
 $('#csvLoc').onclick = () => { const { W, G } = locAgg(), m = LOCM[$('#locMetric').value]; dl(`locales_${$('#locMetric').value}.csv`, ['local', ...W.map(w => 'sem ' + w), 'periodo'], [...G.keys()].sort().map(v => [vName(v), ...W.map(w => G.get(v).w[w] ? m.f(G.get(v).w[w]) : null), m.f(G.get(v).tot)])); };
-$('#csvBar').onclick = () => { const cols = ['jornada', 'venue', 'barra', 'ventas', 'pedidos', 'operadores', 'alta', 'media', 'baja', 'reembolsos', 'monto_reemb', 'invitaciones', 'controlados', 'primera', 'ultima']; dl('noches_barras.csv', cols, barRows().map(b => cols.map(c => b[c]))); };
+$('#csvBar').onclick = () => { const cols = ['jornada', 'venue', 'barra', 'ventas', 'pedidos', 'operadores', 'alta', 'media', 'baja', 'reembolsos', 'monto_reemb', 'invitaciones', 'controlados']; dl('noches_barras.csv', [...cols, 'faltante_wisk', 'neto_wisk', 'detalle_wisk'], barRows().map(b => [...cols.map(c => b[c]), b.wk?.faltante, b.wk?.neto, b.wk?.detalle])); };
 
 // ---------- reconstruir noches que faltan (desde Easygoband, a través del servidor)
 let filling = false;

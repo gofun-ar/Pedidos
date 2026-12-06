@@ -361,13 +361,28 @@ async function cierreRebuild(env, venue, v, date) {
 }
 // exportación: JSON (para el historial y Power Query) o CSV con ; y coma decimal (abre directo en Excel en español)
 async function cierreExport(env, venue, url) {
-  const tabla = (url.searchParams.get('tabla') || 'operadores').toLowerCase(); if (!CIE[tabla]) return { error: 'tabla = noche | operadores | barras | alertas' };
+  const tabla = (url.searchParams.get('tabla') || 'operadores').toLowerCase(); if (!CIE[tabla] && tabla !== 'wisk') return { error: 'tabla = noche | operadores | barras | alertas | wisk' };
+  const cols = tabla === 'wisk' ? WISK_COLS : CIE[tabla], tbl = tabla === 'wisk' ? 'cie_wisk' : CIE_TABLE[tabla];
   const desde = url.searchParams.get('desde') || '2000-01-01', hasta = url.searchParams.get('hasta') || '2999-12-31';
   if (![desde, hasta].every(d => /^\d{4}-\d{2}-\d{2}$/.test(d))) return { error: 'desde/hasta = AAAA-MM-DD' };
-  await env.DB.batch(CIE_SCHEMA.map(s => env.DB.prepare(s)));
-  const q = `SELECT ${CIE[tabla].join(', ')} FROM ${CIE_TABLE[tabla]} WHERE jornada >= ? AND jornada <= ?${venue === 'todos' ? '' : ' AND venue = ?'} ORDER BY jornada, venue LIMIT 100000`;
+  await env.DB.batch([...CIE_SCHEMA, ...WISK_SCHEMA].map(s => env.DB.prepare(s)));
+  const q = `SELECT ${cols.join(', ')} FROM ${tbl} WHERE jornada >= ? AND jornada <= ?${venue === 'todos' ? '' : ' AND venue = ?'} ORDER BY jornada, venue LIMIT 100000`;
   const p = env.DB.prepare(q); const { results } = await (venue === 'todos' ? p.bind(desde, hasta) : p.bind(desde, hasta, venue)).all();
-  return { tabla, columnas: CIE[tabla], filas: results || [] };
+  return { tabla, columnas: cols, filas: results || [] };
+}
+// ---- faltantes de Wisk por noche y barra (los carga la tarea diaria de Wisk con el token del local)
+const WISK_COLS = ['venue', 'jornada', 'semana', 'barra', 'faltante', 'sobrante', 'neto', 'ventas', 'detalle', 'desde', 'hasta', 'noches'];
+const WISK_SCHEMA = ['CREATE TABLE IF NOT EXISTS cie_wisk (' + WISK_COLS.join(', ') + ')', 'CREATE INDEX IF NOT EXISTS cie_wisk_vj ON cie_wisk (venue, jornada)'];
+async function wiskSave(env, venue, rows) {
+  await env.DB.batch(WISK_SCHEMA.map(s => env.DB.prepare(s)));
+  const st = [], n = v => v == null || v === '' || !isFinite(+v) ? null : Math.round(+v);
+  for (const r of rows) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.jornada || '') || typeof r.barra !== 'string' || !r.barra || r.barra.length > 60) throw new Error('fila inválida');
+    st.push(env.DB.prepare('DELETE FROM cie_wisk WHERE venue = ? AND jornada = ? AND barra = ?').bind(venue, r.jornada, r.barra));
+    st.push(env.DB.prepare(`INSERT INTO cie_wisk (${WISK_COLS.join(', ')}) VALUES (${WISK_COLS.map(() => '?').join(', ')})`).bind(venue, r.jornada, semanaOf(r.jornada), r.barra, n(r.faltante), n(r.sobrante), n(r.neto), n(r.ventas), String(r.detalle || '').slice(0, 500), String(r.desde || '').slice(0, 30), String(r.hasta || '').slice(0, 30), String(r.noches || '').slice(0, 120)));
+  }
+  for (let i = 0; i < st.length; i += 400) await env.DB.batch(st.slice(i, i + 400));
+  return { ok: true, filas: rows.length };
 }
 const toCsv = (cols, rows) => '﻿' + [cols.join(';'), ...rows.map(r => cols.map(c => { const v = r[c]; if (v == null) return ''; if (typeof v === 'number') return String(v).replace('.', ','); const s = String(v); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';'))].join('\r\n');
 
@@ -429,6 +444,17 @@ export default {
         }
         return json(405, { error: 'Método no permitido' }, cors);
       } catch (e) { return json(500, { error: e.message }, cors); }
+    }
+    // /<local>/control/wisk  POST { rows: [{ jornada, barra, faltante, sobrante, neto, ventas, detalle, desde, hasta, noches }] }
+    const wk = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/wisk$/i);
+    if (wk && request.method === 'POST') {
+      const vn = wk[1].toLowerCase(), v = (loadVenues(env) || {})[vn], key = request.headers.get('x-api-key') || '';
+      if (!v) return json(404, { error: 'Local no configurado' }, cors);
+      if (!(env.ADMIN_TOKEN && safeEqual(key, env.ADMIN_TOKEN)) && !(v.token && safeEqual(key, v.token))) return json(401, { error: 'Token inválido' }, cors);
+      if (!env.DB) return json(500, { error: 'Falta el enlace D1 "DB"' }, cors);
+      let b; try { b = await request.json(); } catch { return json(400, { error: 'JSON inválido' }, cors); }
+      if (!Array.isArray(b.rows) || !b.rows.length || b.rows.length > 300) return json(400, { error: 'rows: 1 a 300 filas' }, cors);
+      try { return json(200, await wiskSave(env, vn, b.rows), cors); } catch (e) { return json(400, { error: e.message }, cors); }
     }
     if (request.method !== 'GET') return json(405, { error: 'Solo lectura (GET)' }, cors);
 
