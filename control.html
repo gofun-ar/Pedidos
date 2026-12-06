@@ -38,13 +38,28 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 8px;b
 .ca.alta{border-left-color:var(--alta)}.ca.media{border-left-color:var(--media)}.ca.ok{border-left-color:var(--ok)}.ca.new{box-shadow:0 0 0 1px #2b5cff}
 .ca .h{display:flex;justify-content:space-between;gap:8px;color:var(--mut);font-size:11px;margin-bottom:2px}.ca .r{font-weight:600}.ca .m{color:var(--mut);margin-top:2px}
 /* en vivo */
-.lvgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
-.lv{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer}
-.lv.f0{border-left-color:var(--ok)}.lv.f1{border-left-color:var(--media)}.lv.new{box-shadow:0 0 0 2px #2b5cff}
-.lv .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.lv .ref{font-size:20px;font-weight:800}.lv .ago{font-size:12px;color:var(--mut);text-align:right}
-.lv .who{font-size:13px;color:var(--mut);margin:2px 0 6px}.lv .who b{color:var(--tx)}
-.lv ul{list-style:none;margin:0;padding:6px 0 0;border-top:1px dashed var(--line)}.lv li{font-size:16px;padding:2px 0;display:flex;gap:8px}.lv li .q{font-weight:800;color:#9db4ff;min-width:28px}
-.lv .tot{display:flex;justify-content:space-between;margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:13px}.lv .tot b{font-size:15px}
+/* columnas: por controlar | controlado (mismo esquema y tamaño de tarjeta que Gestión de Pedidos) */
+.lvwrap{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:12px;align-items:start}
+.lvcol h4{margin:2px 2px 10px;display:flex;align-items:center;gap:8px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--media)}
+.lvcol.done h4{color:var(--ok)}.lvcol h4 .n{font-size:12px;padding:1px 8px;border-radius:99px;background:var(--card);color:var(--tx)}
+.lvcol.done{background:#121418;border:1px solid var(--line);border-radius:10px;padding:10px;position:sticky;top:60px}
+.lvcol.done .list{max-height:calc(100vh - 300px);overflow:auto}
+.lvgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.lv{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:10px;padding:14px;cursor:pointer}
+.lv.f0{border-left-color:var(--ok)}.lv.f1{border-left-color:var(--media)}.lv.f2{border-left-color:var(--alta)}.lv.new{box-shadow:0 0 0 2px #2b5cff}
+.lv .btn-ok{display:block;width:100%;margin-bottom:10px;padding:8px 0;font-size:18px;font-weight:700;line-height:1;border-radius:6px;background:rgba(47,191,113,.15);color:var(--ok);border:1px solid rgba(47,191,113,.35)}
+.lv .btn-ok:active{transform:scale(.97)}
+.lv .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}.lv .ref{font-size:22px;font-weight:700}.lv .ref i{font-style:normal;color:var(--mut);font-weight:500}.lv .ago{font-size:12px;font-weight:600;color:var(--mut);text-align:right}
+.lv.f0 .ago{color:var(--ok)}.lv.f1 .ago{color:var(--media)}.lv.f2 .ago{color:var(--alta)}
+.lv .who{font-size:16px;color:var(--mut);margin:0 0 12px}.lv .who b{color:var(--tx)}
+.lv ul{list-style:none;margin:0;padding:12px 0 0;border-top:1px dashed var(--line)}.lv li{font-size:19px;padding:6px 0;display:flex;align-items:baseline;line-height:1.35}.lv li .q{font-weight:800;font-size:22px;color:#9db4ff;min-width:36px;margin-right:10px}
+.lv .tot{display:flex;justify-content:space-between;margin-top:10px;padding-top:8px;border-top:1px dashed var(--line);font-size:13px}.lv .tot b{font-size:15px}
+/* tarjeta compacta en la columna Controlado */
+.lvc{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:8px;padding:8px 10px;margin-bottom:8px;cursor:pointer;font-size:13px;opacity:.85}
+.lvc.auto{border-left-color:var(--mut);opacity:.6}.lvc:hover{opacity:1}
+.lvc .h{display:flex;justify-content:space-between;gap:6px}.lvc .h b{font-size:17px}.lvc .h span{color:var(--mut);font-size:11px;text-align:right}
+.lvc .w{color:var(--mut);margin:2px 0 4px}.lvc ul{list-style:none;margin:0;padding:4px 0 0;border-top:1px dashed var(--line)}.lvc li{padding:1px 0}.lvc li .q{color:#9db4ff;font-weight:700;margin-right:6px}
+@media(max-width:900px){.lvwrap{grid-template-columns:1fr}.lvcol.done{position:static}.lvcol.done .list{max-height:320px}}
 .tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:99px;margin:4px 4px 0 0;border:1px solid currentColor}
 .tag.inv{color:#b8a6ff}.tag.ref{color:var(--alta)}.tag.fix{color:var(--ok)}.tag.alta{color:var(--alta)}.tag.media{color:var(--media)}.tag.baja{color:var(--baja)}
 @media(max-width:600px){.lvgrid{grid-template-columns:1fr}#gStation{max-width:46vw}}
@@ -94,7 +109,10 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
       <select id="lvF"><option value="">Todos los pedidos</option><option value="al">Solo con alertas</option><option value="inv">Solo con invitación</option><option value="ref">Solo reembolsados</option></select>
       <span class="mut" id="lvInfo" style="font-size:12px"></span>
     </div>
-    <div class="lvgrid" id="live"></div>
+    <div class="lvwrap">
+      <div class="lvcol"><h4>Por controlar <span class="n" id="lvCntP">0</span><span class="mut" style="text-transform:none;letter-spacing:0;font-weight:400;font-size:12px">· pasan solos a Controlado a los 5 min</span></h4><div class="lvgrid" id="live"></div></div>
+      <div class="lvcol done"><h4>✓ Controlado <span class="n" id="lvCntC">0</span></h4><div class="list" id="liveDone"></div></div>
+    </div>
   </section>
   <section id="t-barras" hidden><div class="grid" id="bars"></div></section>
   <section id="t-operadores" hidden><table id="opsT"></table></section>
@@ -591,20 +609,48 @@ function renderLive() {
   os.sort((a, b) => b.t - a.t);
   const last10 = os.filter(o => now - o.t <= 600000).length;
   $('#lvInfo').textContent = `${os.length} pedidos · ${last10} en los últimos 10 min${cfg.mode === 'live' ? '' : ' (al cierre)'}`;
+  // pasar a Controlado los que superan CTL_AUTO_MIN sin confirmar (salvo los que se devolvieron a mano)
+  const ctl = ctlMap(); let chg = false;
+  for (const o of os) if (!ctl.m[o.id] && !ctl.hold[o.id] && now - o.t >= CTL_AUTO_MIN * 60000) { ctl.m[o.id] = { at: now, auto: 1 }; chg = true; }
+  if (chg) ctlSave();
+  const pend = os.filter(o => !ctl.m[o.id]).sort((a, b) => a.t - b.t); // más viejo primero, como en Gestión de Pedidos
+  const done = os.filter(o => ctl.m[o.id]).sort((a, b) => ctl.m[b.id].at - ctl.m[a.id].at || b.t - a.t);
+  $('#lvCntP').textContent = pend.length; $('#lvCntC').textContent = done.length;
   const seen = st.lvSeen || (st.lvSeen = new Set()); const first = !seen.size;
-  $('#live').innerHTML = os.slice(0, 150).map(o => {
-    const age = (now - o.t) / 60000, cls = age < 2 ? 'f0' : age < 5 ? 'f1' : '';
+  const opN = o => st.ops[o.op]?.n || (o.op || '').slice(0, 8);
+  $('#live').innerHTML = pend.slice(0, 150).map(o => {
+    const age = (now - o.t) / 60000, cls = age < 2 ? 'f0' : age < 4 ? 'f1' : 'f2';
     const als = alBy.get(o.id) || [], isNew = !first && !seen.has(o.id);
     const tags = [o.lines.some(l => l.inv) ? `<span class="tag inv">Invitación${o.lines.find(l => l.invName)?.invName ? ' · ' + esc(o.lines.find(l => l.invName).invName) : ''}</span>` : '',
       refd.has(o.id) ? '<span class="tag ref">Reembolsado</span>' : '',
       ...als.map(a => `<span class="tag ${a.sev === 'ok' ? 'fix' : a.sev}">${esc(a.rule)}</span>`)].join('');
-    return `<div class="lv ${cls}${isNew ? ' new' : ''}" data-id="${esc(o.id)}"><div class="top"><span class="ref">#${esc(o.ref)}</span><span class="ago">${hhmm(o.t)}${cfg.mode === 'live' ? '<br>' + (age < 1 ? 'recién' : 'hace ' + Math.round(age) + '′') : ''}</span></div>
-      <div class="who">${esc(o.st)} · <b>${esc(st.ops[o.op]?.n || (o.op || '').slice(0, 8))}</b></div>
+    return `<div class="lv ${cls}${isNew ? ' new' : ''}" data-id="${esc(o.id)}"><button class="btn-ok" data-ok="${esc(o.id)}">✓ Controlado</button><div class="top"><span class="ref"><i>#</i>${esc(o.ref)}</span><span class="ago">${hhmm(o.t)}${cfg.mode === 'live' ? '<br>' + (age < 1 ? 'recién' : 'hace ' + Math.floor(age) + ' min') : ''}</span></div>
+      <div class="who">${esc(o.st)} · <b>${esc(opN(o))}</b></div>
       <ul>${o.lines.map(l => `<li><span class="q">${l.q}×</span><span>${esc(l.n)}</span></li>`).join('')}</ul>
       <div class="tot"><span>pulsera ${esc((o.uid || '').slice(0, 6))}</span><b>${o.amt ? money(o.amt) : 'sin cargo'}</b></div>${tags ? '<div>' + tags + '</div>' : ''}</div>`;
-  }).join('') || '<p class="mut">Sin pedidos con estos filtros.</p>';
-  os.slice(0, 150).forEach(o => seen.add(o.id));
+  }).join('') || '<p class="mut">Nada por controlar.</p>';
+  $('#liveDone').innerHTML = done.slice(0, 200).map(o => {
+    const c = ctl.m[o.id];
+    return `<div class="lvc${c.auto ? ' auto' : ''}" data-id="${esc(o.id)}"><div class="h"><b>#${esc(o.ref)}</b><span>${c.auto ? 'sin confirmar' : '✓ ' + hhmm(c.at)}<br>venta ${hhmm(o.t)}</span></div>
+      <div class="w">${esc(o.st)} · ${esc(opN(o))}${refd.has(o.id) ? ' · <span style="color:var(--alta)">reembolsado</span>' : ''}</div>
+      <ul>${o.lines.map(l => `<li><span class="q">${l.q}×</span>${esc(l.n)}</li>`).join('')}</ul></div>`;
+  }).join('') || '<p class="mut" style="font-size:12px">Sin pedidos controlados.</p>';
+  pend.slice(0, 150).forEach(o => seen.add(o.id));
 }
+// ---- estado "Controlado" (por local y por jornada, guardado en este dispositivo)
+const CTL_AUTO_MIN = 5;
+function ctlMap() {
+  const d = st.win ? st.win.d : jornada('').d;
+  if (!st.ctl || st.ctl.d !== d) { const s = ls.get('ctl', null); st.ctl = s && s.d === d ? s : { d, m: {}, hold: {} }; st.ctl.hold = st.ctl.hold || {}; }
+  return st.ctl;
+}
+function ctlSave() {
+  const c = st.ctl; const ids = Object.keys(c.m);
+  if (ids.length > 6000) ids.sort((a, b) => c.m[a].at - c.m[b].at).slice(0, ids.length - 6000).forEach(id => delete c.m[id]); // tope para no llenar localStorage
+  ls.set('ctl', c);
+}
+function ctlMark(id) { const c = ctlMap(); c.m[id] = { at: cfg.mode === 'live' ? Date.now() : (st.res?.kpis.last || Date.now()) }; delete c.hold[id]; ctlSave(); renderLive(); }
+function ctlUndo(id) { const c = ctlMap(); delete c.m[id]; c.hold[id] = 1; ctlSave(); renderLive(); }
 function orderHtml(o) {
   if (!o) return '';
   const n = ControlEngine.norm(o), op = st.ops[o.operator_id]?.n || o.operator_id?.slice(0, 8);
@@ -772,7 +818,12 @@ document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.que
 $('#fRule').onchange = renderAlerts; $('#fQ').oninput = renderAlerts;
 $('#gStation').onchange = () => { $('#fRule').value = ''; render(); renderLive(); };
 $('#lvQ').oninput = renderLive; $('#lvF').onchange = renderLive;
-$('#live').onclick = e => { const el = e.target.closest('.lv'); if (!el) return; $('#evBody').innerHTML = '<h3 style="margin-top:0">Pedido</h3>' + orderHtml(st.orders.get(el.dataset.id)); $('#dEv').showModal(); };
+$('#live').onclick = e => { const b = e.target.closest('[data-ok]'); if (b) { e.stopPropagation(); ctlMark(b.dataset.ok); return; } const el = e.target.closest('.lv'); if (!el) return; $('#evBody').innerHTML = '<h3 style="margin-top:0">Pedido</h3>' + orderHtml(st.orders.get(el.dataset.id)); $('#dEv').showModal(); };
+$('#liveDone').onclick = e => { const el = e.target.closest('.lvc'); if (!el) return; const id = el.dataset.id, c = ctlMap().m[id];
+  $('#evBody').innerHTML = `<h3 style="margin-top:0">Pedido controlado</h3>${orderHtml(st.orders.get(id))}<p class="mut">${c && c.auto ? 'Pasó solo a Controlado (nadie lo confirmó en 5 min).' : 'Confirmado ' + hhmm(c && c.at) + '.'}</p><button id="btnCtlUndo">↩ Volver a Por controlar</button>`;
+  $('#btnCtlUndo').onclick = () => { ctlUndo(id); $('#dEv').close(); }; $('#dEv').showModal(); };
+// el paso automático a Controlado no espera a la próxima consulta a la API
+setInterval(() => { if (!$('#t-envivo').hidden && st.res) renderLive(); }, 15000);
 $('#alerts').onclick = e => { const el = e.target.closest('.ca'); if (el) showAlert(st.res.alerts[+el.dataset.i]); };
 $('#opsT').onclick = e => { const th = e.target.closest('th'); if (th) { const k = th.dataset.k; st.sortDir = st.sort === k ? -st.sortDir : -1; st.sort = k; renderOps(); return; } const tr = e.target.closest('tr[data-op]'); if (tr) showOp(tr.dataset.op, tr.dataset.st); };
 // ---- config del local desde el repositorio (mismo mecanismo que Gestión de Pedidos)
