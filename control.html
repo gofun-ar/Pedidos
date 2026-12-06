@@ -526,7 +526,7 @@ async function tick(win) {
     $('#status').className = 'pill live'; $('#status').textContent = 'consultando…';
     await pullOrders(win);
     if (cfg.mode !== 'live' || !st.refAt || Date.now() - st.refAt > 60000) { st.refAt = Date.now(); await pullRefunds(win); }
-    await recompute();
+    await markSync(); await recompute();
     $('#status').textContent = (cfg.mode === 'live' ? 'en vivo' : 'noche ' + win.d) + ' · última consulta ' + hhmm(Date.now());
   } catch (e) { $('#status').className = 'pill err'; $('#status').textContent = 'error: ' + e.message; console.error(e); }
   if (st.running && cfg.mode === 'live') st.timer = setTimeout(() => tick(win), Math.max(5, +cfg.poll || 20) * 1000);
@@ -687,8 +687,42 @@ function ctlSave() {
   if (ids.length > 6000) ids.sort((a, b) => c.m[a].at - c.m[b].at).slice(0, ids.length - 6000).forEach(id => delete c.m[id]); // tope para no llenar localStorage
   ls.set('ctl', c);
 }
-function ctlMark(id) { const c = ctlMap(); c.m[id] = { at: cfg.mode === 'live' ? Date.now() : (st.res?.kpis.last || Date.now()) }; delete c.hold[id]; ctlSave(); renderLive(); }
-function ctlUndo(id) { const c = ctlMap(); delete c.m[id]; c.hold[id] = 1; ctlSave(); renderLive(); }
+function ctlMark(id) { const c = ctlMap(), at = cfg.mode === 'live' ? Date.now() : (st.res?.kpis.last || Date.now()); c.m[id] = { at }; delete c.hold[id]; ctlSave(); renderLive(); markPush(id, { at, hold: 0 }); }
+function ctlUndo(id) { const c = ctlMap(); delete c.m[id]; c.hold[id] = 1; ctlSave(); renderLive(); markPush(id, { at: null, hold: 1 }); }
+// ---- marcas compartidas entre pantallas del mismo local (servidor intermediario, base D1)
+// Las confirmaciones manuales y los "volver a Por controlar" se guardan en el servidor; el paso automático
+// a los 5 min lo calcula cada pantalla. Si el servidor no responde, queda guardado acá y se reintenta.
+const MK = { q: ls.get('markQ', {}), since: 0, d: null, busy: false, ok: null };
+const markUrl = () => st.viaProxy && API.match(/\/ego$/) ? API.replace(/\/ego$/, '/control/marks') : null;
+function markPush(id, x) { if (!markUrl() || cfg.mode !== 'live') return; MK.q[id] = Object.assign({ id, j: ctlMap().d }, x); ls.set('markQ', MK.q); markSync(); }
+async function markSync() {
+  const u = markUrl(); if (!u || cfg.mode !== 'live' || MK.busy) return; MK.busy = true;
+  try {
+    const c = ctlMap(); if (MK.d !== c.d) { MK.d = c.d; MK.since = 0; }
+    // 1) subir lo pendiente de esta jornada
+    const pend = Object.values(MK.q).filter(x => x.j === c.d);
+    for (const id in MK.q) if (MK.q[id].j !== c.d) delete MK.q[id];
+    for (let i = 0; i < pend.length; i += 200) {
+      const r = await fetch(u, { method: 'POST', headers: { 'x-api-key': cfg.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ j: c.d, marks: pend.slice(i, i + 200).map(x => ({ id: x.id, at: x.at, hold: x.hold })) }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      pend.slice(i, i + 200).forEach(x => { if (MK.q[x.id] === x) delete MK.q[x.id]; });
+    }
+    ls.set('markQ', MK.q);
+    // 2) bajar lo que marcaron otras pantallas
+    const r = await fetch(`${u}?j=${c.d}&since=${MK.since}`, { headers: { 'x-api-key': cfg.key } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json(); let chg = false;
+    for (const x of j.marks || []) {
+      if (MK.q[x.id]) continue; // lo último que hizo esta pantalla todavía no subió: manda lo local
+      if (x.hold) { if (c.m[x.id] || !c.hold[x.id]) { delete c.m[x.id]; c.hold[x.id] = 1; chg = true; } }
+      else if (x.at) { const cur = c.m[x.id]; if (!cur || cur.auto || cur.at !== x.at) { c.m[x.id] = { at: x.at }; delete c.hold[x.id]; chg = true; } }
+    }
+    MK.since = Math.max(0, (j.now || 0) - 5000); MK.ok = true;
+    if (chg) { ctlSave(); if (!$('#t-envivo').hidden) renderLive(); }
+  } catch (e) { MK.ok = false; console.warn('[marcas]', e.message); }
+  finally { MK.busy = false; }
+}
+setInterval(markSync, 10000);
 function orderHtml(o) {
   if (!o) return '';
   const n = ControlEngine.norm(o), op = st.ops[o.operator_id]?.n || o.operator_id?.slice(0, 8);
@@ -864,7 +898,7 @@ $('#opPop').onchange = e => { const c = e.target; if (c.classList.contains('q'))
 document.addEventListener('click', () => { $('#stPop').hidden = true; $('#opPop').hidden = true; });
 // indicador de estado: solo el punto; el detalle se ve tocándolo
 new MutationObserver(() => { $('#status').title = $('#status').textContent; }).observe($('#status'), { childList: true, characterData: true, subtree: true });
-$('#status').onclick = () => { $('#evBody').innerHTML = `<h3 style="margin-top:0">Estado</h3><p>${esc($('#status').textContent)}</p>${st.refOk === false ? `<p class="mut">Reembolsos sin acceso: ${esc(st.refErr)}</p>` : st.res ? `<p class="mut">Reembolsos: ${st.res.kpis.refunds} · ${money(st.res.kpis.refundAmt)}</p>` : ''}`; $('#dEv').showModal(); };
+$('#status').onclick = () => { $('#evBody').innerHTML = `<h3 style="margin-top:0">Estado</h3><p>${esc($('#status').textContent)}</p>${st.refOk === false ? `<p class="mut">Reembolsos sin acceso: ${esc(st.refErr)}</p>` : st.res ? `<p class="mut">Reembolsos: ${st.res.kpis.refunds} · ${money(st.res.kpis.refundAmt)}</p>` : ''}${markUrl() ? `<p class="mut">Controlado compartido entre pantallas: ${MK.ok === false ? 'sin conexión (se guarda acá y se reintenta)' : MK.ok ? 'ok' : '—'}${Object.keys(MK.q).length ? ' · ' + Object.keys(MK.q).length + ' por subir' : ''}</p>` : ''}`; $('#dEv').showModal(); };
 $('#lvQ').oninput = renderLive; $('#lvF').onchange = renderLive;
 $('#live').onclick = e => { const b = e.target.closest('[data-ok]'); if (b) { e.stopPropagation(); ctlMark(b.dataset.ok); return; } const el = e.target.closest('.lv'); if (!el) return; $('#evBody').innerHTML = '<h3 style="margin-top:0">Pedido</h3>' + orderHtml(st.orders.get(el.dataset.id)); $('#dEv').showModal(); };
 $('#liveDone').onclick = e => { const el = e.target.closest('.lvc'); if (!el) return; const id = el.dataset.id, c = ctlMap().m[id];

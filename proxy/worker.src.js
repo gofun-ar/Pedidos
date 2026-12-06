@@ -18,7 +18,8 @@
 //   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada y alertas ya enviadas
 //
 // Seguridad:
-//   - Solo GET y solo las rutas de lectura listadas en ALLOW: nadie puede crear pedidos, recargas ni reembolsos.
+//   - Hacia Easygoband: solo GET y solo las rutas de lectura listadas en ALLOW: nadie puede crear pedidos, recargas ni reembolsos.
+//     El único POST es /<local>/control/marks, que escribe en la base D1 propia (marcas de "Controlado"), nunca en Easygoband.
 //   - La key de Easygoband nunca sale del Worker. Si un token se filtra, se cambia en VENUES y en el JSON
 //     del repo, sin pedirle nada a Easygoband.
 
@@ -40,7 +41,7 @@ const DEFAULT_ORIGINS = 'https://gofun-ar.github.io';
 function corsHeaders(origin, env) {
   const allowed = (env.ALLOWED_ORIGINS || DEFAULT_ORIGINS).split(',').map(s => s.trim()).filter(Boolean);
   const h = {
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'x-api-key, Accept, Content-Type',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
@@ -165,6 +166,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS ctl_chunks (venue TEXT, jornada TEXT, kind TEXT, t INTEGER, data TEXT)',
   'CREATE INDEX IF NOT EXISTS ctl_chunks_v ON ctl_chunks (venue, jornada, kind)',
   'CREATE TABLE IF NOT EXISTS ctl_sent (venue TEXT, jornada TEXT, k TEXT, t INTEGER, PRIMARY KEY (venue, jornada, k))',
+  'CREATE TABLE IF NOT EXISTS ctl_marks (venue TEXT, jornada TEXT, id TEXT, at INTEGER, hold INTEGER, t INTEGER, PRIMARY KEY (venue, jornada, id))',
+  'CREATE INDEX IF NOT EXISTS ctl_marks_t ON ctl_marks (venue, jornada, t)',
 ];
 const ensureSchema = env => env.DB.batch(SCHEMA.map(s => env.DB.prepare(s)));
 async function getState(env, venue) { const r = await env.DB.prepare('SELECT data FROM ctl_state WHERE venue = ?').bind(venue).first(); return r ? JSON.parse(r.data) : {}; }
@@ -311,6 +314,43 @@ export default {
     // si viene de un navegador con un origen no autorizado, se rechaza (los paneles solo se sirven desde GitHub Pages)
     if (origin && !cors['Access-Control-Allow-Origin']) return json(403, { error: 'Origen no autorizado' }, cors);
     if (url.pathname === '/' || url.pathname === '/health') return json(200, { ok: true, service: 'gofun-proxy' }, cors);
+    // /<local>/control/marks: pedidos marcados como "Controlado" en la pestaña En vivo, compartidos entre pantallas
+    //   GET  ?j=AAAA-MM-DD&since=<ms>  -> { marks: [{ id, at, hold, t }], now }   (solo lo cambiado después de since)
+    //   POST { j, id, at, hold }         at = hora de la confirmación (null si se devolvió a Por controlar); hold = 1 si se devolvió
+    const mk = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/marks$/i);
+    if (mk) {
+      const venues = loadVenues(env) || {}; const vn = mk[1].toLowerCase(), v = venues[vn];
+      if (!v || !v.token) return json(404, { error: 'Local no configurado' }, cors);
+      if (!safeEqual(request.headers.get('x-api-key') || '', v.token)) return json(401, { error: 'Token inválido' }, cors);
+      if (!env.DB) return json(500, { error: 'Falta el enlace D1 "DB"' }, cors);
+      try {
+        await ensureSchema(env);
+        const now = Date.now();
+        if (request.method === 'GET') {
+          const j = url.searchParams.get('j') || ''; const since = +url.searchParams.get('since') || 0;
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(j)) return json(400, { error: 'j=AAAA-MM-DD' }, cors);
+          const { results } = await env.DB.prepare('SELECT id, at, hold, t FROM ctl_marks WHERE venue = ? AND jornada = ? AND t > ? ORDER BY t LIMIT 5000').bind(vn, j, since).all();
+          return json(200, { marks: results || [], now }, cors);
+        }
+        if (request.method === 'POST') {
+          let b; try { b = await request.json(); } catch { return json(400, { error: 'JSON inválido' }, cors); }
+          const list = Array.isArray(b.marks) ? b.marks : [b];
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(b.j || '') || !list.length || list.length > 200) return json(400, { error: 'datos inválidos' }, cors);
+          const st = [];
+          for (const x of list) {
+            if (typeof x.id !== 'string' || !x.id || x.id.length > 64) return json(400, { error: 'id inválido' }, cors);
+            st.push(env.DB.prepare('INSERT INTO ctl_marks (venue, jornada, id, at, hold, t) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(venue, jornada, id) DO UPDATE SET at = excluded.at, hold = excluded.hold, t = excluded.t')
+              .bind(vn, b.j, x.id, x.at == null ? null : Math.round(+x.at) || null, x.hold ? 1 : 0, now));
+          }
+          // limpieza: se guardan solo las últimas jornadas
+          const old = new Date(Date.parse(b.j + 'T00:00:00Z') - 3 * 864e5).toISOString().slice(0, 10);
+          st.push(env.DB.prepare('DELETE FROM ctl_marks WHERE venue = ? AND jornada < ?').bind(vn, old));
+          await env.DB.batch(st);
+          return json(200, { ok: true, t: now }, cors);
+        }
+        return json(405, { error: 'Método no permitido' }, cors);
+      } catch (e) { return json(500, { error: e.message }, cors); }
+    }
     if (request.method !== 'GET') return json(405, { error: 'Solo lectura (GET)' }, cors);
 
     // /<local>/control/<acción>: estado y prueba de las alertas automáticas
