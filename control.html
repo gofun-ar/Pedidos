@@ -14,7 +14,7 @@ h1{font-size:16px;margin:0 8px 0 0}.pill{padding:3px 10px;border-radius:99px;bac
 .stsel{position:relative}.stsel>button{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stpop{position:absolute;top:calc(100% + 4px);left:0;z-index:40;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px;min-width:220px;max-height:60vh;overflow:auto;box-shadow:0 8px 24px #0008}
 .stpop label{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}.stpop label:hover{background:#ffffff0d}.stpop input{width:16px;height:16px;accent-color:#2b5cff}
-.stpop .all{border-bottom:1px solid var(--line);margin-bottom:4px;padding-bottom:9px}
+.stpop .q{width:100%;margin:2px 0 6px}.stpop .all{border-bottom:1px solid var(--line);margin-bottom:4px;padding-bottom:9px}
 button,select,input{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit}
 button{cursor:pointer}button.pri{background:#2b5cff;border-color:#2b5cff}button:hover{filter:brightness(1.15)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:12px 16px}
@@ -91,6 +91,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
   <h1>Control de Barras</h1>
   <span class="pill" id="evName">—</span>
   <div class="stsel"><button id="gStation" title="Filtra todas las pestañas por barra">Todas las barras ▾</button><div class="stpop" id="stPop" hidden></div></div>
+  <div class="stsel"><button id="gOp" title="Filtra todas las pestañas por operador (solo los de las barras elegidas)">Todos los operadores ▾</button><div class="stpop" id="opPop" hidden></div></div>
   <span class="pill" id="status" title="detenido" role="status">detenido</span>
   <span style="flex:1"></span>
   <button class="pri" id="btnStart">▶ Iniciar</button>
@@ -548,12 +549,14 @@ function stop() { st.running = false; clearTimeout(st.timer); clearInterval(st.o
 function render() {
   const r = st.res; if (!r) return; const k = r.kpis;
   $('#evName').textContent = cfg.name || 'Evento';
-  stFill(r.stations.map(s => s.st).sort());
-  const f = SEL.size > 0, sx = r.stations.filter(s => inSt(s.st)), al = r.alerts.filter(a => inSt(a.st));
-  const kk = f ? { amt: sx.reduce((a, s) => a + s.amt, 0), orders: sx.reduce((a, s) => a + s.n, 0), ops: new Set(r.ops.filter(p => inSt(p.st)).map(p => p.op)).size, last: sx.length ? Math.max(...sx.map(s => s.last)) : null } : k;
+  stFill(r.stations.map(s => s.st).sort()); opFill(r);
+  const f = SEL.size > 0 || OPS.size > 0, al = r.alerts.filter(a => inSO(a.st, a.op));
+  let kk = k;
+  if (f) { const os = [...st.orders.values()].map(ControlEngine.norm).filter(o => (o.units > 0 || o.amt > 0) && inSO(o.st, o.op));
+    kk = { amt: os.reduce((a, o) => a + o.amt, 0), orders: os.length, ops: new Set(os.map(o => o.op)).size, last: os.length ? Math.max(...os.map(o => o.t)) : null }; }
   const cnt = s => al.filter(a => a.sev === s).length;
   $('#kpis').innerHTML = [
-    ['Ventas' + (f ? ' · ' + stLabel() : ''), money(kk.amt)], ['Pedidos', kk.orders.toLocaleString('es-AR')], ['Operadores', kk.ops], ['Último pedido', hhmm(kk.last)],
+    ['Ventas' + (f ? ' · ' + [SEL.size ? stLabel() : '', OPS.size ? opLabel() : ''].filter(Boolean).join(' · ') : ''), money(kk.amt)], ['Pedidos', kk.orders.toLocaleString('es-AR')], ['Operadores', kk.ops], ['Último pedido', hhmm(kk.last)],
     ['Alertas altas', cnt('alta'), 'alta'], ['Alertas medias', cnt('media'), 'media'], ['Alertas bajas', cnt('baja'), 'baja'], ['Solucionadas', cnt('ok'), 'ok'],
   ].map(([l, v, c]) => `<div class="kpi ${c || ''}"><b>${v}</b><span>${esc(l)}</span></div>`).join('');
   // filtros
@@ -572,12 +575,32 @@ function stFill(names) {
   $('#stPop').dataset.k = key;
   $('#stPop').innerHTML = `<label class="all"><input type="checkbox" data-all ${SEL.size ? '' : 'checked'}>Todas las barras</label>` + names.map(n => `<label><input type="checkbox" value="${esc(n)}" ${SEL.has(n) ? 'checked' : ''}>${esc(n)}</label>`).join('');
 }
-function stChanged() { ls.set('sts', [...SEL]); $('#fRule').value = ''; $('#stPop').dataset.k = ''; stFill(stAll); render(); renderLive(); }
+function stChanged() { ls.set('sts', [...SEL]); $('#fRule').value = ''; $('#stPop').dataset.k = ''; stFill(stAll); $('#opPop').dataset.k = ''; render(); renderLive(); }
+// ---- filtro de operadores (selección múltiple). Solo ofrece los que vendieron en las barras elegidas.
+const OPS = new Set(ls.get('opsSel', []));
+const inOp = op => !OPS.size || OPS.has(op);
+const inSO = (s, op) => inSt(s) && inOp(op);
+let opAll = []; // [[id, nombre]]
+const opLabel = () => { if (!OPS.size) return 'Todos los operadores'; if (OPS.size === 1) { const id = [...OPS][0]; return (opAll.find(x => x[0] === id) || [, id.slice(0, 8)])[1]; } return OPS.size + ' operadores'; };
+function opFill(r) {
+  const m = new Map(); for (const p of r.ops) if (inSt(p.st) && p.op) m.set(p.op, p.opName);
+  opAll = [...m.entries()].sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  // si cambian las barras, se descartan los operadores que ya no están en ellas
+  let pr = false; for (const id of [...OPS]) if (!m.has(id)) { OPS.delete(id); pr = true; } if (pr) ls.set('opsSel', [...OPS]);
+  $('#gOp').textContent = opLabel() + ' ▾';
+  const key = opAll.map(x => x[0]).join('|'), pop = $('#opPop');
+  if (pop.dataset.k === key && !pop.hidden) return;
+  pop.dataset.k = key;
+  pop.innerHTML = `<input class="q" placeholder="Buscar operador">` + `<label class="all"><input type="checkbox" data-all ${OPS.size ? '' : 'checked'}>Todos los operadores</label>` +
+    (opAll.map(([id, n]) => `<label data-n="${esc(n.toLowerCase())}"><input type="checkbox" value="${esc(id)}" ${OPS.has(id) ? 'checked' : ''}>${esc(n)}</label>`).join('') || '<p class="mut" style="margin:6px 8px;font-size:12px">Sin operadores en estas barras.</p>');
+}
+function opChanged() { ls.set('opsSel', [...OPS]); $('#fRule').value = ''; const pop = $('#opPop'), q = pop.querySelector('.q').value; pop.dataset.k = ''; opFill(st.res); pop.querySelector('.q').value = q; opSearch(); render(); renderLive(); }
+function opSearch() { const pop = $('#opPop'), q = pop.querySelector('.q').value.toLowerCase().trim(); pop.querySelectorAll('label[data-n]').forEach(l => l.hidden = !!q && !l.dataset.n.includes(q)); }
 function fill(sel, vals, first) { const el = $(sel), cur = el.value; el.innerHTML = `<option value="">${first}</option>` + vals.map(v => `<option${v === cur ? ' selected' : ''}>${esc(v)}</option>`).join(''); }
 function renderAlerts() {
   const r = st.res; if (!r) return;
   const fr = $('#fRule').value, q = $('#fQ').value.toLowerCase();
-  const list = r.alerts.filter(a => (!fr || a.rule === fr) && inSt(a.st) && (!q || (a.opName + ' ' + a.msg).toLowerCase().includes(q)));
+  const list = r.alerts.filter(a => (!fr || a.rule === fr) && inSO(a.st, a.op) && (!q || (a.opName + ' ' + a.msg).toLowerCase().includes(q)));
   const idx = new Map(r.alerts.map((a, i) => [a, i]));
   const card = a => `<div class="ca ${a.sev}${st.seen.has(alertKey(a)) ? '' : ' new'}" data-i="${idx.get(a)}"><div class="h"><span>${hhmm(a.t)} · ${esc(a.st)}</span>${a.op ? `<span>${esc(a.opName)}</span>` : ''}</div><div class="r">${esc(a.rule)}</div><div class="m">${esc(a.msg)}</div></div>`;
   $('#alerts').innerHTML = [['alta', 'Alta'], ['media', 'Media'], ['baja', 'Baja'], ['ok', 'Solucionado']].map(([s, l]) => {
@@ -600,7 +623,7 @@ function renderBars() {
 }
 const COLS = [['opName', 'Operador'], ['st', 'Barra'], ['score', 'Puntaje'], ['n', 'Pedidos'], ['amt', 'Ventas'], ['avgTicket', 'Ticket'], ['rate', 'Ped./h'], ['priceRel', 'Precio vs barra'], ['inv', 'Invit.'], ['refunds', 'Reemb.'], ['alerts', 'Alertas']];
 function renderOps() {
-  const r = st.res; const rows = r.ops.filter(p => inSt(p.st)).sort((a, b) => { const x = a[st.sort] ?? -1, y = b[st.sort] ?? -1; return (x > y ? 1 : x < y ? -1 : 0) * st.sortDir; });
+  const r = st.res; const rows = r.ops.filter(p => inSO(p.st, p.op)).sort((a, b) => { const x = a[st.sort] ?? -1, y = b[st.sort] ?? -1; return (x > y ? 1 : x < y ? -1 : 0) * st.sortDir; });
   $('#opsT').innerHTML = `<thead><tr>${COLS.map(([k, l]) => `<th data-k="${k}">${l}${st.sort === k ? (st.sortDir < 0 ? ' ▾' : ' ▴') : ''}</th>`).join('')}</tr></thead><tbody>` + rows.map(p => {
     const dot = p.score >= 3 ? 'alta' : p.score >= 2 ? 'media' : '';
     return `<tr data-op="${esc(p.op)}" data-st="${esc(p.st)}" style="cursor:pointer"><td><span class="dot ${dot}"></span>${esc(p.opName)}${p.role ? ` <span class="mut">(${esc(p.role)})</span>` : ''}</td><td>${esc(p.st)}</td><td>${p.score}</td><td>${p.n}</td><td>${money(p.amt)}</td><td>${money(p.avgTicket)}</td><td>${(p.rate || 0).toFixed(0)}</td><td class="${p.priceRel != null && p.priceRel < (r.cfg.priceIdxThr || .8) ? 'low' : ''}">${p.priceRel != null ? Math.round(p.priceRel * 100) + '%' : '—'}</td><td>${p.inv}</td><td>${p.refunds ? p.refunds + ' · ' + money(p.refundAmt) : '0'}</td><td>${p.alerts}</td></tr>`;
@@ -616,7 +639,7 @@ function renderLive() {
   const byExt = new Map(); for (const o of st.orders.values()) for (const p of o.order_payments || []) byExt.set(p.external_id, o.id);
   const refd = new Set(); for (const x of st.refunds.values()) { const id = x.original_transaction_id ? byExt.get(x.original_transaction_id) : x.order_id; if (id) refd.add(id); }
   let os = [...st.orders.values()].map(ControlEngine.norm).filter(o => o.units > 0 || o.amt > 0);
-  if (SEL.size) os = os.filter(o => inSt(o.st));
+  if (SEL.size || OPS.size) os = os.filter(o => inSO(o.st, o.op));
   if (mode === 'al') os = os.filter(o => alBy.has(o.id)); else if (mode === 'inv') os = os.filter(o => o.lines.some(l => l.inv)); else if (mode === 'ref') os = os.filter(o => refd.has(o.id));
   if (q) os = os.filter(o => ((st.ops[o.op]?.n || '') + ' ' + o.lines.map(l => l.n).join(' ') + ' #' + o.ref).toLowerCase().includes(q));
   os.sort((a, b) => b.t - a.t);
@@ -760,11 +783,11 @@ function renderCharts() {
     const names = Object.keys(colors).filter(n => inSt(n));
     const series = names.map(n => ({ n, c: colors[n], v: xs.map(() => 0) }));
     const sIdx = Object.fromEntries(series.map((s, i) => [s.n, i]));
-    for (const o of os) if (sIdx[o.st] != null) series[sIdx[o.st]].v[hourOf(o.t) - h0] += o.amt;
+    for (const o of os) if (sIdx[o.st] != null && inOp(o.op)) series[sIdx[o.st]].v[hourOf(o.t) - h0] += o.amt;
     legend('#lgHour', series.map(s => [s.n, s.c]));
     lines('#cHour', xs, series, { aria: 'Ventas por hora por barra' });
   }
-  const ops = r.ops.filter(p => inSt(p.st));
+  const ops = r.ops.filter(p => inSO(p.st, p.op));
   const lab = p => [p.opName, one ? '' : '· ' + p.st];
   const opTip = (p, extra) => `<b>${esc(p.opName)}</b><div class="mut">${esc(p.st)}</div>${extra}`;
   const med = a => { const s = a.filter(v => v != null).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
@@ -829,10 +852,14 @@ $('#btnStart').onclick = () => st.running ? stop() : start();
 $('#btnCsv').onclick = csv;
 document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['alertas', 'envivo', 'barras', 'operadores', 'graficos'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'graficos') renderCharts(); if (a.dataset.t === 'envivo') renderLive(); });
 $('#fRule').onchange = renderAlerts; $('#fQ').oninput = renderAlerts;
-$('#gStation').onclick = e => { e.stopPropagation(); $('#stPop').hidden = !$('#stPop').hidden; };
+$('#gStation').onclick = e => { e.stopPropagation(); $('#opPop').hidden = true; $('#stPop').hidden = !$('#stPop').hidden; };
 $('#stPop').onclick = e => e.stopPropagation();
 $('#stPop').onchange = e => { const c = e.target; if (c.dataset.all !== undefined) SEL.clear(); else if (c.checked) SEL.add(c.value); else SEL.delete(c.value); stChanged(); };
-document.addEventListener('click', () => { $('#stPop').hidden = true; });
+$('#gOp').onclick = e => { e.stopPropagation(); $('#stPop').hidden = true; const pop = $('#opPop'); pop.hidden = !pop.hidden; if (!pop.hidden && st.res) { opFill(st.res); pop.querySelector('.q').focus(); } };
+$('#opPop').onclick = e => e.stopPropagation();
+$('#opPop').oninput = e => { if (e.target.classList.contains('q')) opSearch(); };
+$('#opPop').onchange = e => { const c = e.target; if (c.classList.contains('q')) return; if (c.dataset.all !== undefined) OPS.clear(); else if (c.checked) OPS.add(c.value); else OPS.delete(c.value); opChanged(); };
+document.addEventListener('click', () => { $('#stPop').hidden = true; $('#opPop').hidden = true; });
 // indicador de estado: solo el punto; el detalle se ve tocándolo
 new MutationObserver(() => { $('#status').title = $('#status').textContent; }).observe($('#status'), { childList: true, characterData: true, subtree: true });
 $('#status').onclick = () => { $('#evBody').innerHTML = `<h3 style="margin-top:0">Estado</h3><p>${esc($('#status').textContent)}</p>${st.refOk === false ? `<p class="mut">Reembolsos sin acceso: ${esc(st.refErr)}</p>` : st.res ? `<p class="mut">Reembolsos: ${st.res.kpis.refunds} · ${money(st.res.kpis.refundAmt)}</p>` : ''}`; $('#dEv').showModal(); };
