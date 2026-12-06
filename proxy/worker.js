@@ -15,7 +15,8 @@
 //   TG_TOKEN         (secreto) token del bot de Telegram (BotFather)
 //   TG_CHAT          (texto)   chat ID donde llegan las alertas (grupo: número negativo)
 //   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"media","beat":60,"excl":"Oficina"},"jet":{"sev":"media"},"jones":{"off":true},"tokyo":{"chat":"-100..."}}
-//   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada y alertas ya enviadas
+//   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada, alertas enviadas, marcas de Controlado y el cierre de cada noche
+//   ADMIN_TOKEN      (secreto) clave para leer el historial de cierres (/todos/control/cierre); no la tienen los paneles de los locales
 //
 // Seguridad:
 //   - Hacia Easygoband: solo GET y solo las rutas de lectura listadas en ALLOW: nadie puede crear pedidos, recargas ni reembolsos.
@@ -445,12 +446,13 @@ async function runVenue(env, venue, v, now) {
   const win = jornadaOf(now);
   let s = await getState(env, venue);
   if (s.lock && s.lock > now) return { venue, skipped: 'en curso' };
-  if (s.j !== win.d) { // jornada nueva: se borra lo anterior y se mantiene el cursor
+  if (s.j !== win.d) { // jornada nueva: se guarda el cierre de la anterior, se borra lo anterior y se mantiene el cursor
+    if (s.j && s.n) { try { s.cierre = { j: s.j, ...(await cierreFromChunks(env, venue, s, conf)) }; } catch (e) { s.cierre = { j: s.j, error: e.message }; } }
     await env.DB.batch([
       env.DB.prepare('DELETE FROM ctl_chunks WHERE venue = ? AND jornada <> ?').bind(venue, win.d),
       env.DB.prepare('DELETE FROM ctl_sent WHERE venue = ? AND jornada <> ?').bind(venue, win.d),
     ]);
-    s = { j: win.d, seq: s.seq ?? null, n: 0, nRef: 0, last: 0, rfAt: 0, opsAt: 0, ops: {}, beat: 0, primed: false, sent: 0 };
+    s = { j: win.d, cierre: s.cierre, seq: s.seq ?? null, n: 0, nRef: 0, last: 0, rfAt: 0, opsAt: 0, ops: {}, beat: 0, primed: false, sent: 0 };
   }
   s.lock = now + 4 * 60e3; s.run = now; await putState(env, venue, s);
   const res = { venue, j: win.d };
@@ -546,12 +548,89 @@ async function dryRun(v, date, excl = ['oficina']) {
   return { jornada: win.d, kpis: out.kpis, ejemplo: [...bySev('alta'), ...bySev('media')].slice(0, 6).map(fmtAlert) };
 }
 
+// =====================================================================================
+// CIERRE — resumen de cada noche guardado en D1 para análisis posterior
+// (evolución de cada operador semana a semana, comparar locales, cruzar con los faltantes de Wisk).
+// Se arma solo al pasar las 8:00, con los pedidos que el servidor ya bajó durante la noche, y se puede
+// reconstruir cualquier fecha desde Easygoband con /<local>/control/cierre/rebuild?date=AAAA-MM-DD.
+// =====================================================================================
+const semanaOf = d => { const t = Date.parse(d + 'T12:00:00Z'), wd = (new Date(t).getUTCDay() + 6) % 7; return new Date(t - wd * 864e5).toISOString().slice(0, 10); }; // lunes de esa semana
+const CIE = {
+  noche: ['venue', 'jornada', 'semana', 'pedidos', 'ventas', 'unidades', 'invitaciones', 'reembolsos', 'monto_reemb', 'operadores', 'barras', 'alta', 'media', 'baja', 'solucionadas', 'controlados', 'primera', 'ultima'],
+  operadores: ['venue', 'jornada', 'semana', 'op_id', 'operador', 'barra', 'pedidos', 'ventas', 'unidades', 'ticket', 'horas', 'ped_hora', 'precio_vs_barra', 'invitaciones', 'reembolsos', 'monto_reemb', 'correcciones', 'alertas', 'alta', 'media', 'baja', 'puntaje', 'controlados'],
+  barras: ['venue', 'jornada', 'semana', 'barra', 'pedidos', 'ventas', 'unidades', 'invitaciones', 'operadores', 'reembolsos', 'monto_reemb', 'alta', 'media', 'baja', 'controlados', 'primera', 'ultima'],
+  alertas: ['venue', 'jornada', 'semana', 'hora', 'sev', 'regla', 'barra', 'op_id', 'operador', 'detalle', 'monto'],
+};
+const CIE_TABLE = { noche: 'cie_noche', operadores: 'cie_operador', barras: 'cie_barra', alertas: 'cie_alerta' };
+const CIE_SCHEMA = Object.entries(CIE).flatMap(([k, cols]) => [`CREATE TABLE IF NOT EXISTS ${CIE_TABLE[k]} (${cols.join(', ')})`, `CREATE INDEX IF NOT EXISTS ${CIE_TABLE[k]}_vj ON ${CIE_TABLE[k]} (venue, jornada)`]);
+
+function buildCierre(venue, j, orders, refunds, ops, marks, thr) {
+  const out = ControlEngine.analyze(orders, refunds, ops || {}, Object.assign({}, thr || {}));
+  const sem = semanaOf(j), r1 = v => Math.round((v || 0) * 10) / 10, r0 = v => Math.round(v || 0);
+  const byId = new Map(orders.map(o => [o.id, o]));
+  const ctlOk = new Set((marks || []).filter(m => m.at && !m.hold).map(m => m.id));
+  const ctlBy = {}, ctlSt = {};
+  for (const id of ctlOk) { const o = byId.get(id); if (!o) continue; const st = o.station?.name || '?'; ctlBy[st + '|' + o.operator_id] = (ctlBy[st + '|' + o.operator_id] || 0) + 1; ctlSt[st] = (ctlSt[st] || 0) + 1; }
+  const sevBy = {}, sevSt = {};
+  for (const a of out.alerts) { if (a.sev === 'ok') continue; const k = a.st + '|' + a.op; (sevBy[k] = sevBy[k] || { alta: 0, media: 0, baja: 0 })[a.sev]++; (sevSt[a.st] = sevSt[a.st] || { alta: 0, media: 0, baja: 0 })[a.sev]++; }
+  const rfSt = {}; for (const p of out.ops) { const x = rfSt[p.st] = rfSt[p.st] || { n: 0, amt: 0 }; x.n += p.refunds || 0; x.amt += p.refundAmt || 0; }
+  const z = { alta: 0, media: 0, baja: 0 };
+  const operadores = out.ops.map(p => { const s = sevBy[p.st + '|' + p.op] || z; return [venue, j, sem, p.op || '', p.opName, p.st, p.n, r0(p.amt), p.units, r0(p.avgTicket), r1(p.hours), r1(p.rate), p.priceRel != null ? Math.round(p.priceRel * 100) : null, p.inv, p.refunds, r0(p.refundAmt), p.refundsFix || 0, p.alerts, s.alta, s.media, s.baja, p.score, ctlBy[p.st + '|' + p.op] || 0]; });
+  const barras = out.stations.map(s => { const a = sevSt[s.st] || z, rf = rfSt[s.st] || { n: 0, amt: 0 }; return [venue, j, sem, s.st, s.n, r0(s.amt), s.units, s.inv, s.ops, rf.n, r0(rf.amt), a.alta, a.media, a.baja, ctlSt[s.st] || 0, hhmmAR(s.first), hhmmAR(s.last)]; });
+  const alertas = out.alerts.map(a => [venue, j, sem, hhmmAR(a.t), a.sev, a.rule, a.st, a.op || '', a.op ? a.opName : '', a.msg, a.refund != null ? r0(a.refund) : null]);
+  const k = out.kpis;
+  const noche = [[venue, j, sem, k.orders, r0(k.amt), out.stations.reduce((x, s) => x + s.units, 0), out.stations.reduce((x, s) => x + s.inv, 0), k.refunds, r0(k.refundAmt), new Set(out.ops.map(p => p.op)).size, out.stations.length, k.alta, k.media, k.baja, k.solved, ctlOk.size, k.first ? hhmmAR(k.first) : null, k.last ? hhmmAR(k.last) : null]];
+  return { noche, operadores, barras, alertas };
+}
+
+async function saveCierre(env, venue, j, rows) {
+  await env.DB.batch(CIE_SCHEMA.map(s => env.DB.prepare(s)));
+  const st = Object.keys(CIE).map(k => env.DB.prepare(`DELETE FROM ${CIE_TABLE[k]} WHERE venue = ? AND jornada = ?`).bind(venue, j));
+  for (const k of Object.keys(CIE)) for (const r of rows[k]) st.push(env.DB.prepare(`INSERT INTO ${CIE_TABLE[k]} (${CIE[k].join(', ')}) VALUES (${CIE[k].map(() => '?').join(', ')})`).bind(...r.map(x => x === undefined ? null : x)));
+  for (let i = 0; i < st.length; i += 400) await env.DB.batch(st.slice(i, i + 400));
+  return { pedidos: rows.noche[0]?.[3] || 0, operadores: rows.operadores.length, barras: rows.barras.length, alertas: rows.alertas.length };
+}
+const marksOf = async (env, venue, j) => { try { const { results } = await env.DB.prepare('SELECT id, at, hold FROM ctl_marks WHERE venue = ? AND jornada = ?').bind(venue, j).all(); return results || []; } catch { return []; } };
+
+// cierre de la jornada que terminó, con lo que el servidor ya guardó durante la noche
+async function cierreFromChunks(env, venue, s, conf) {
+  const orders = await readChunks(env, venue, s.j, 'o'); if (!orders.length) return { pedidos: 0 };
+  const refunds = await readChunks(env, venue, s.j, 'r');
+  return saveCierre(env, venue, s.j, buildCierre(venue, s.j, orders, refunds, s.ops || {}, await marksOf(env, venue, s.j), conf.thr));
+}
+// reconstruye una fecha desde Easygoband (para noches anteriores o si el servidor no corrió esa noche)
+async function cierreRebuild(env, venue, v, date) {
+  const conf = alertsConf(env, venue), win = jornadaOf(Date.parse(date + 'T15:00:00Z'));
+  if (win.to > Date.now()) return { error: 'la jornada todavía no terminó' };
+  const excl = String(conf.excl || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  const seq = await findStartSeq(v, win.from);
+  const { orders } = await pullOrders(v, seq, win, excl, 80);
+  if (!orders.length) { // noche sin ventas: se guarda igual (en cero) para no volver a buscarla
+    await saveCierre(env, venue, win.d, { noche: [[venue, win.d, semanaOf(win.d), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null, null]], operadores: [], barras: [], alertas: [] });
+    return { jornada: win.d, pedidos: 0 };
+  }
+  const refunds = await pullRefunds(v, win.from, win);
+  const ops = await loadOps(v);
+  return Object.assign({ jornada: win.d }, await saveCierre(env, venue, win.d, buildCierre(venue, win.d, orders, refunds, ops, await marksOf(env, venue, win.d), conf.thr)));
+}
+// exportación: JSON (para el historial y Power Query) o CSV con ; y coma decimal (abre directo en Excel en español)
+async function cierreExport(env, venue, url) {
+  const tabla = (url.searchParams.get('tabla') || 'operadores').toLowerCase(); if (!CIE[tabla]) return { error: 'tabla = noche | operadores | barras | alertas' };
+  const desde = url.searchParams.get('desde') || '2000-01-01', hasta = url.searchParams.get('hasta') || '2999-12-31';
+  if (![desde, hasta].every(d => /^\d{4}-\d{2}-\d{2}$/.test(d))) return { error: 'desde/hasta = AAAA-MM-DD' };
+  await env.DB.batch(CIE_SCHEMA.map(s => env.DB.prepare(s)));
+  const q = `SELECT ${CIE[tabla].join(', ')} FROM ${CIE_TABLE[tabla]} WHERE jornada >= ? AND jornada <= ?${venue === 'todos' ? '' : ' AND venue = ?'} ORDER BY jornada, venue LIMIT 100000`;
+  const p = env.DB.prepare(q); const { results } = await (venue === 'todos' ? p.bind(desde, hasta) : p.bind(desde, hasta, venue)).all();
+  return { tabla, columnas: CIE[tabla], filas: results || [] };
+}
+const toCsv = (cols, rows) => '﻿' + [cols.join(';'), ...rows.map(r => cols.map(c => { const v = r[c]; if (v == null) return ''; if (typeof v === 'number') return String(v).replace('.', ','); const s = String(v); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';'))].join('\r\n');
+
 // endpoints /<local>/control/{status,test,dry} (requieren el token del panel)
 async function controlRoute(env, venue, v, action, url) {
   const conf = alertsConf(env, venue);
   if (action === 'status') {
     let s = {}; if (env.DB) { try { await ensureSchema(env); s = await getState(env, venue); } catch (e) { s = { err: e.message }; } }
-    return { venue, telegram: !!(env.TG_TOKEN && conf.chat), db: !!env.DB, sev: conf.sev, off: !!conf.off, jornada: s.j, pedidos: s.n, ultimaVenta: s.last ? hhmmAR(s.last) : null, ultimaCorrida: s.run ? new Date(s.run).toISOString() : null, enviadas: s.sent || 0, ultimo: s.res || null, reembolsos: s.refErr ? 'error: ' + s.refErr : 'ok' };
+    return { venue, telegram: !!(env.TG_TOKEN && conf.chat), db: !!env.DB, sev: conf.sev, off: !!conf.off, jornada: s.j, pedidos: s.n, ultimaVenta: s.last ? hhmmAR(s.last) : null, ultimaCorrida: s.run ? new Date(s.run).toISOString() : null, enviadas: s.sent || 0, ultimo: s.res || null, ultimoCierre: s.cierre || null, reembolsos: s.refErr ? 'error: ' + s.refErr : 'ok' };
   }
   if (action === 'test') return { ok: await tgSend(env, conf.chat, `🧪 Prueba de alertas automáticas — ${conf.name}\nSi ves esto, el servidor puede avisarte aunque no haya ninguna pantalla abierta.`) };
   if (action === 'dry') { const d = url.searchParams.get('date'); if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return { error: 'date=AAAA-MM-DD' }; return dryRun(v, d); }
@@ -606,6 +685,31 @@ export default {
       } catch (e) { return json(500, { error: e.message }, cors); }
     }
     if (request.method !== 'GET') return json(405, { error: 'Solo lectura (GET)' }, cors);
+
+    // /<local|todos>/control/cierre?tabla=noche|operadores|barras|alertas&desde=&hasta=&formato=json|csv  (requiere ADMIN_TOKEN)
+    // /<local>/control/cierre/rebuild?date=AAAA-MM-DD                                                   (token del panel o ADMIN_TOKEN)
+    const ci = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/cierre(\/rebuild)?$/i);
+    if (ci && request.method === 'GET') {
+      const vn = ci[1].toLowerCase(), venues = loadVenues(env) || {}, v = venues[vn], key = request.headers.get('x-api-key') || url.searchParams.get('key') || '';
+      const admin = !!env.ADMIN_TOKEN && safeEqual(key, env.ADMIN_TOKEN);
+      if (!env.DB) return json(500, { error: 'Falta el enlace D1 "DB"' }, cors);
+      try {
+        if (ci[2]) {
+          if (!v || !v.key) return json(404, { error: 'Local no configurado' }, cors);
+          if (!admin && !(v.token && safeEqual(key, v.token))) return json(401, { error: 'Token inválido' }, cors);
+          const d = url.searchParams.get('date'); if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return json(400, { error: 'date=AAAA-MM-DD' }, cors);
+          await ensureSchema(env);
+          return json(200, await cierreRebuild(env, vn, v, d), cors);
+        }
+        if (!env.ADMIN_TOKEN) return json(503, { error: 'Falta el secreto ADMIN_TOKEN en el Worker' }, cors);
+        if (!admin) return json(401, { error: 'Token inválido (el historial usa ADMIN_TOKEN)' }, cors);
+        if (vn !== 'todos' && !v) return json(404, { error: 'Local no configurado' }, cors);
+        const r = await cierreExport(env, vn, url);
+        if (r.error) return json(400, r, cors);
+        if ((url.searchParams.get('formato') || 'json') === 'csv') return new Response(toCsv(r.columnas, r.filas), { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="cierre_${r.tabla}_${vn}.csv"`, 'Cache-Control': 'no-store', ...cors } });
+        return json(200, r, cors);
+      } catch (e) { return json(500, { error: e.message }, cors); }
+    }
 
     // /<local>/control/<acción>: estado y prueba de las alertas automáticas
     const c = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/(status|test|dry)$/i);

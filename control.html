@@ -95,7 +95,6 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
   <span class="pill" id="status" title="detenido" role="status">detenido</span>
   <span style="flex:1"></span>
   <button class="pri" id="btnStart">▶ Iniciar</button>
-  <button id="btnCsv">⬇ Cierre (CSV)</button>
   <button id="btnCfg">⚙</button>
 </header>
 <section class="kpis" id="kpis"></section>
@@ -853,15 +852,6 @@ function renderCharts() {
 }
 addEventListener('resize', () => { if (!$('#t-graficos').hidden) { clearTimeout(st.rz); st.rz = setTimeout(renderCharts, 150); } });
 
-// ---- CSV de cierre
-function csv() {
-  const r = st.res; if (!r) return; const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const a = ['severidad;regla;hora;barra;operador;detalle', ...r.alerts.map(x => [x.sev, x.rule, hhmm(x.t), x.st, x.op ? x.opName : '', x.msg].map(q).join(';'))].join('\n');
-  const o = ['operador;barra;puntaje;pedidos;ventas;ticket;pedidos_hora;precio_vs_barra;invitaciones;reembolsos;monto_reembolsos;alertas', ...r.ops.map(p => [p.opName, p.st, p.score, p.n, Math.round(p.amt), Math.round(p.avgTicket), (p.rate || 0).toFixed(1), p.priceRel != null ? (p.priceRel * 100).toFixed(0) + '%' : '', p.inv, p.refunds, Math.round(p.refundAmt), p.alerts].map(q).join(';'))].join('\n');
-  const blob = new Blob(['﻿ALERTAS\n' + a + '\n\nOPERADORES\n' + o], { type: 'text/csv;charset=utf-8' });
-  const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `control_${(cfg.name || 'evento').replace(/\W+/g, '_')}_${jornada(cfg.mode === 'live' ? '' : cfg.date).d}.csv`; l.click();
-}
-
 // ---- config
 function openCfg() {
   const fromRepo = !!st.repo; $('#cKey').disabled = fromRepo; $('#cKeyNote').hidden = !fromRepo;
@@ -885,7 +875,6 @@ async function ctlApi(a) { const b = ctlBase(); if (!b) return { error: 'abrí e
 async function srvStatus() { const el = $('#tgSrv'); const r = await ctlApi('status'); if (!r || r.error) { el.textContent = 'Las alertas las manda el servidor (no se pudo leer su estado: ' + (r && r.error) + ').'; return; }
   el.textContent = (r.telegram ? '✓ Servidor enviando alertas ' + (r.sev === 'media' ? 'media y alta' : 'alta') + ' a Telegram cada minuto, sin necesidad de pantallas abiertas.' : '⚠ El servidor todavía no tiene el bot de Telegram configurado.') + (r.ultimaCorrida ? ' Última revisión ' + hhmm(Date.parse(r.ultimaCorrida)) + '.' : '') + (r.enviadas ? ' Enviadas hoy: ' + r.enviadas + '.' : ''); }
 $('#btnStart').onclick = () => st.running ? stop() : start();
-$('#btnCsv').onclick = csv;
 document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['alertas', 'envivo', 'barras', 'operadores', 'graficos'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'graficos') renderCharts(); if (a.dataset.t === 'envivo') renderLive(); });
 $('#fRule').onchange = renderAlerts; $('#fQ').oninput = renderAlerts;
 $('#gStation').onclick = e => { e.stopPropagation(); $('#opPop').hidden = true; $('#stPop').hidden = !$('#stPop').hidden; };

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Historial de cierres — Gofun</title>
+<style>
+:root{--bg:#0e1013;--card:#171a1f;--line:#262a31;--tx:#e8eaed;--mut:#8b929c;--alta:#ff4d4f;--media:#f5a524;--baja:#4c8dff;--ok:#2fbf71;--acc:#2b5cff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;position:sticky;top:0;background:var(--bg);z-index:5}
+h1{font-size:16px;margin:0 8px 0 0}
+button,select,input{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit}
+button{cursor:pointer}button.pri{background:var(--acc);border-color:var(--acc)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:13px;user-select:none}.chip.on{border-color:var(--acc);background:#2b5cff33}
+nav{display:flex;gap:4px;padding:0 16px;border-bottom:1px solid var(--line);overflow-x:auto}nav a{padding:10px 14px;color:var(--mut);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}nav a.on{color:var(--tx);border-color:var(--acc)}
+main{padding:12px 16px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.mut{color:var(--mut)}.note{font-size:12px;color:var(--mut)}
+.tw{overflow:auto;max-height:calc(100vh - 210px);border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;font-size:13px;width:100%}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{position:sticky;top:0;background:#121418;color:var(--mut);font-weight:500;z-index:1}td.l,th.l{text-align:left;position:sticky;left:0;background:var(--bg);z-index:2}th.l{z-index:3;background:#121418}
+td.l small{color:var(--mut)}tr:hover td{background:#ffffff08}tr:hover td.l{background:#1b1e24}
+.trend.up{color:var(--ok)}.trend.dn{color:var(--alta)}
+.chart{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}.chart svg{width:100%;display:block}.chart svg text{fill:var(--mut);font-size:11px}
+.legend{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-bottom:6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+#login{max-width:420px;margin:12vh auto;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:12px}#login input{width:100%;margin:8px 0}
+.st{font-size:12px;color:var(--mut)}.st.err{color:var(--alta)}
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <h2 style="margin-top:0">Historial de cierres</h2>
+  <p class="mut">Ingresá la clave de administrador (el secreto ADMIN_TOKEN del servidor intermediario). Queda guardada solo en este navegador.</p>
+  <input id="tok" type="password" autocomplete="off" placeholder="Clave de administrador">
+  <button class="pri" id="btnTok">Entrar</button> <span class="st err" id="tokErr"></span>
+</div>
+<div id="app" hidden>
+<header>
+  <h1>Historial de cierres</h1>
+  <input type="date" id="desde"> <span class="mut">a</span> <input type="date" id="hasta">
+  <button id="btnLoad">Actualizar</button>
+  <button id="btnFill" title="Reconstruye desde Easygoband las noches del rango que todavía no tienen cierre">Completar noches faltantes</button>
+  <div class="chips" id="venues"></div>
+  <span style="flex:1"></span>
+  <span class="st" id="st"></span>
+  <button id="btnOut" title="Olvidar la clave en este navegador">Salir</button>
+</header>
+<nav><a data-t="ops" class="on">Operadores por semana</a><a data-t="loc">Locales por semana</a><a data-t="bar">Noches y barras</a></nav>
+<main>
+  <section id="t-ops">
+    <div class="row">
+      <select id="opMetric"></select>
+      <select id="opBar"><option value="">Todas las barras</option></select>
+      <input id="opQ" placeholder="Buscar operador">
+      <label class="mut"><input type="checkbox" id="opMin" checked> solo con 3+ noches</label>
+      <span style="flex:1"></span><button id="csvOps">⬇ CSV</button>
+    </div>
+    <div class="tw" id="opsT"></div>
+    <p class="note">Cada fila es un operador en un local. La flecha compara la última semana con el promedio de las anteriores. Colores: más intenso = más alto dentro de la tabla.</p>
+  </section>
+  <section id="t-loc" hidden>
+    <div class="row"><select id="locMetric"></select><span style="flex:1"></span><button id="csvLoc">⬇ CSV</button></div>
+    <div class="chart"><div class="legend" id="locLg"></div><div id="locChart"></div></div>
+    <div class="tw" id="locT"></div>
+  </section>
+  <section id="t-bar" hidden>
+    <div class="row"><select id="barBar"><option value="">Todas las barras</option></select><span style="flex:1"></span><button id="csvBar">⬇ CSV</button></div>
+    <div class="tw" id="barT"></div>
+    <p class="note">Una fila por noche y barra: base para cruzar con los faltantes de Wisk de esa barra esa noche.</p>
+  </section>
+</main>
+</div>
+<script>
+(() => {
+const $ = s => document.querySelector(s);
+const NS = 'gofun2.historial.';
+const ls = { get: (k, d) => { try { const v = localStorage.getItem(NS + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} } };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const money = v => '$' + Math.round(v || 0).toLocaleString('es-AR');
+const num = (v, d = 0) => v == null || !isFinite(v) ? '—' : (+v).toLocaleString('es-AR', { maximumFractionDigits: d, minimumFractionDigits: d });
+const pct = v => v == null || !isFinite(v) ? '—' : num(v * 100, 1) + '%';
+const NAMES = { jet: 'Jet', jones: 'Jones', lacity: 'La City', lamagica: 'La Mágica', rocabruja: 'Roca Bruja', tokyo: 'Tokyo' };
+const vName = v => NAMES[v] || v;
+const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const dia = d => DIAS[new Date(d + 'T12:00:00Z').getUTCDay()];
+const fmtSem = d => { const [y, m, dd] = d.split('-'); return `${dd}/${m}`; };
+let BASE = null, D = { operadores: [], noche: [], barras: [] }, selV = new Set(ls.get('venues', []));
+
+async function base() {
+  if (BASE) return BASE;
+  const c = await (await fetch('config/jet.json?_=' + Date.now(), { cache: 'no-store' })).json();
+  BASE = new URL(c.apiUrl).origin; return BASE;
+}
+const tok = () => ls.get('tok', '');
+async function get(tabla) {
+  const u = `${await base()}/todos/control/cierre?tabla=${tabla}&desde=${$('#desde').value}&hasta=${$('#hasta').value}&formato=json`;
+  const r = await fetch(u, { headers: { 'x-api-key': tok() } });
+  if (r.status === 401) { const e = new Error('Clave incorrecta'); e.auth = true; throw e; }
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+  return j.filas;
+}
+async function load() {
+  $('#st').className = 'st'; $('#st').textContent = 'cargando…';
+  try {
+    const [operadores, noche, barras] = await Promise.all([get('operadores'), get('noche'), get('barras')]);
+    D = { operadores, noche: noche.filter(n => n.pedidos > 0), barras }; D.todas = noche; // las noches en cero solo marcan que ya se buscaron
+    const vs = [...new Set(noche.map(n => n.venue))].sort();
+    $('#venues').innerHTML = vs.map(v => `<span class="chip${!selV.size || selV.has(v) ? ' on' : ''}" data-v="${v}">${esc(vName(v))}</span>`).join('');
+    $('#st').textContent = `${noche.length} noches · ${vs.length} locales`;
+    render();
+  } catch (e) {
+    if (e.auth) { ls.set('tok', ''); showLogin('Clave incorrecta'); return; }
+    $('#st').className = 'st err'; $('#st').textContent = 'error: ' + e.message;
+  }
+}
+const inV = v => !selV.size || selV.has(v);
+const weeks = () => [...new Set(D.noche.filter(n => inV(n.venue)).map(n => n.semana))].sort();
+
+// ---------- métricas
+const OPM = {
+  ventas: { l: 'Ventas', f: a => a.ventas, fmt: money },
+  pedidos: { l: 'Pedidos', f: a => a.pedidos, fmt: v => num(v) },
+  ped_hora: { l: 'Pedidos por hora activa', f: a => a.horas ? a.pedidos / a.horas : null, fmt: v => num(v, 1) },
+  ticket: { l: 'Ticket promedio', f: a => a.pedidos ? a.ventas / a.pedidos : null, fmt: money },
+  alertas: { l: 'Alertas altas + medias', f: a => a.alta + a.media, fmt: v => num(v), bad: 1 },
+  alertas100: { l: 'Alertas altas + medias cada 100 pedidos', f: a => a.pedidos ? (a.alta + a.media) * 100 / a.pedidos : null, fmt: v => num(v, 1), bad: 1 },
+  reemb: { l: 'Ventas reembolsadas (cantidad)', f: a => a.reembolsos - a.correcciones, fmt: v => num(v), bad: 1 },
+  reembPct: { l: 'Reembolsos sobre ventas ($)', f: a => a.ventas ? a.monto_reemb / a.ventas : null, fmt: pct, bad: 1 },
+  precio: { l: 'Precio por unidad vs su barra', f: a => a.pvbN ? a.pvb / a.pvbN : null, fmt: v => v == null ? '—' : num(v) + '%' },
+  invit: { l: 'Unidades con invitación', f: a => a.invitaciones, fmt: v => num(v), bad: 1 },
+  noches: { l: 'Noches trabajadas', f: a => a.noches.size, fmt: v => num(v) },
+  ctl: { l: 'Pedidos controlados por un veedor (%)', f: a => a.pedidos ? a.controlados / a.pedidos : null, fmt: pct },
+};
+const LOCM = {
+  ventas: { l: 'Ventas', f: a => a.ventas, fmt: money },
+  pedidos: { l: 'Pedidos', f: a => a.pedidos, fmt: v => num(v) },
+  noches: { l: 'Noches abiertas', f: a => a.noches.size, fmt: v => num(v) },
+  ventasNoche: { l: 'Ventas por noche', f: a => a.noches.size ? a.ventas / a.noches.size : null, fmt: money },
+  ticket: { l: 'Ticket promedio', f: a => a.pedidos ? a.ventas / a.pedidos : null, fmt: money },
+  alertas1000: { l: 'Alertas altas + medias cada 1.000 pedidos', f: a => a.pedidos ? (a.alta + a.media) * 1000 / a.pedidos : null, fmt: v => num(v, 1), bad: 1 },
+  reembPct: { l: 'Reembolsos sobre ventas ($)', f: a => a.ventas ? a.monto_reemb / a.ventas : null, fmt: pct, bad: 1 },
+  invit: { l: 'Unidades con invitación', f: a => a.invitaciones, fmt: v => num(v) },
+  ctl: { l: 'Pedidos controlados por un veedor (%)', f: a => a.pedidos ? a.controlados / a.pedidos : null, fmt: pct },
+};
+const fillSel = (sel, M, key) => { $(sel).innerHTML = Object.entries(M).map(([k, m]) => `<option value="${k}">${m.l}</option>`).join(''); $(sel).value = ls.get(key, Object.keys(M)[0]); };
+const acc = () => ({ ventas: 0, pedidos: 0, horas: 0, alta: 0, media: 0, baja: 0, reembolsos: 0, correcciones: 0, monto_reemb: 0, invitaciones: 0, controlados: 0, pvb: 0, pvbN: 0, noches: new Set(), barras: new Set() });
+function add(a, r) {
+  for (const k of ['ventas', 'pedidos', 'horas', 'alta', 'media', 'baja', 'reembolsos', 'correcciones', 'monto_reemb', 'invitaciones', 'controlados']) a[k] += +r[k] || 0;
+  if (r.precio_vs_barra != null) { a.pvb += r.precio_vs_barra * r.pedidos; a.pvbN += r.pedidos; }
+  a.noches.add(r.venue + r.jornada); if (r.barra) a.barras.add(r.barra);
+}
+// celdas con intensidad: más alto = más color (rojo si la métrica es "mala", azul si no)
+function heat(vals, bad) {
+  const xs = vals.filter(v => v != null && isFinite(v)); const mx = Math.max(...xs, 0), mn = Math.min(...xs, 0);
+  return v => { if (v == null || !isFinite(v) || mx === mn) return ''; const t = (v - mn) / (mx - mn); return `background:${bad ? `rgba(255,77,79,${(t * .45).toFixed(2)})` : `rgba(43,92,255,${(t * .45).toFixed(2)})`}`; };
+}
+function trend(series, bad) {
+  const xs = series.filter(v => v != null && isFinite(v)); if (xs.length < 3) return '';
+  const last = xs[xs.length - 1], prev = xs.slice(0, -1).reduce((a, b) => a + b, 0) / (xs.length - 1); if (!prev) return '';
+  const ch = (last - prev) / Math.abs(prev); if (Math.abs(ch) < .1) return '<span class="mut">→</span>';
+  const good = bad ? ch < 0 : ch > 0; return `<span class="trend ${good ? 'up' : 'dn'}">${ch > 0 ? '↑' : '↓'} ${Math.round(Math.abs(ch) * 100)}%</span>`;
+}
+
+// ---------- operadores por semana
+let opsRows = [];
+function renderOps() {
+  const W = weeks(), m = OPM[$('#opMetric').value], fb = $('#opBar').value, q = $('#opQ').value.toLowerCase().trim();
+  const G = new Map();
+  for (const r of D.operadores) {
+    if (!inV(r.venue) || (fb && r.barra !== fb)) continue;
+    const k = r.venue + '|' + (r.op_id || r.operador);
+    const g = G.get(k) || G.set(k, { venue: r.venue, name: r.operador, tot: acc(), w: {} }).get(k);
+    add(g.tot, r); add(g.w[r.semana] = g.w[r.semana] || acc(), r);
+  }
+  let rows = [...G.values()].filter(g => (!q || (g.name || '').toLowerCase().includes(q)) && (!$('#opMin').checked || g.tot.noches.size >= 3));
+  rows.forEach(g => { g.vals = W.map(w => g.w[w] ? m.f(g.w[w]) : null); g.total = m.f(g.tot); });
+  rows.sort((a, b) => (b.total ?? -1e18) - (a.total ?? -1e18));
+  const h = heat(rows.flatMap(g => g.vals), m.bad);
+  opsRows = rows.map(g => ({ g, W, m }));
+  $('#opsT').innerHTML = `<table><thead><tr><th class="l">Operador</th>${W.map(w => `<th>sem ${fmtSem(w)}</th>`).join('')}<th>Período</th><th>Tendencia</th><th>Noches</th></tr></thead><tbody>` +
+    rows.map(g => `<tr><td class="l">${esc(g.name)} <small>${esc(vName(g.venue))} · ${esc([...g.tot.barras].join(', '))}</small></td>${g.vals.map(v => `<td style="${h(v)}">${v == null ? '<span class="mut">·</span>' : m.fmt(v)}</td>`).join('')}<td><b>${m.fmt(g.total)}</b></td><td>${trend(g.vals, m.bad)}</td><td>${g.tot.noches.size}</td></tr>`).join('') +
+    '</tbody></table>' + (rows.length ? '' : '<p class="mut" style="padding:10px">Sin datos para estos filtros.</p>');
+}
+// ---------- locales por semana
+const COL = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#9887ef', '#0aac23', '#eb6263'];
+function locAgg() {
+  const W = weeks(), G = new Map();
+  for (const n of D.noche) {
+    if (!inV(n.venue)) continue;
+    const g = G.get(n.venue) || G.set(n.venue, { w: {}, tot: acc() }).get(n.venue);
+    add(g.tot, n); add(g.w[n.semana] = g.w[n.semana] || acc(), n);
+  }
+  return { W, G };
+}
+function renderLoc() {
+  const { W, G } = locAgg(), m = LOCM[$('#locMetric').value], vs = [...G.keys()].sort();
+  const series = vs.map((v, i) => ({ v, c: COL[i % COL.length], vals: W.map(w => G.get(v).w[w] ? m.f(G.get(v).w[w]) : null) }));
+  $('#locLg').innerHTML = series.map(s => `<span><i style="background:${s.c}"></i>${esc(vName(s.v))}</span>`).join('');
+  // gráfico de líneas
+  const box = $('#locChart'), Wd = Math.max(360, box.clientWidth || 800), H = 240, L = 70, R = 14, T = 10, B = 24;
+  const all = series.flatMap(s => s.vals).filter(v => v != null && isFinite(v)); const mx = Math.max(...all, 0) || 1;
+  const x = i => L + (Wd - L - R) * (W.length < 2 ? .5 : i / (W.length - 1)), y = v => T + (H - T - B) * (1 - v / mx);
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const v = mx * i / 4; g += `<line x1="${L}" x2="${Wd - R}" y1="${y(v)}" y2="${y(v)}" stroke="#2a2f37"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${esc(m.fmt(v))}</text>`; }
+  W.forEach((w, i) => { if (W.length < 14 || i % 2 === 0) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${fmtSem(w)}</text>`; });
+  for (const s of series) {
+    let d = '', pen = false; s.vals.forEach((v, i) => { if (v == null || !isFinite(v)) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); pen = true; });
+    g += `<path d="${d}" fill="none" stroke="${s.c}" stroke-width="2" stroke-linejoin="round"/>` + s.vals.map((v, i) => v == null || !isFinite(v) ? '' : `<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="${s.c}"><title>${esc(vName(s.v))} · sem ${fmtSem(W[i])}: ${esc(m.fmt(v))}</title></circle>`).join('');
+  }
+  box.innerHTML = W.length ? `<svg viewBox="0 0 ${Wd} ${H}" height="${H}">${g}</svg>` : '<p class="mut">Sin datos.</p>';
+  const h = heat(series.flatMap(s => s.vals), m.bad);
+  $('#locT').innerHTML = `<table><thead><tr><th class="l">Local</th>${W.map(w => `<th>sem ${fmtSem(w)}</th>`).join('')}<th>Período</th><th>Tendencia</th></tr></thead><tbody>` +
+    series.map(s => `<tr><td class="l">${esc(vName(s.v))}</td>${s.vals.map(v => `<td style="${h(v)}">${v == null ? '<span class="mut">·</span>' : m.fmt(v)}</td>`).join('')}<td><b>${m.fmt(m.f(G.get(s.v).tot))}</b></td><td>${trend(s.vals, m.bad)}</td></tr>`).join('') + '</tbody></table>';
+}
+// ---------- noches y barras
+function barRows() { const fb = $('#barBar').value; return D.barras.filter(b => inV(b.venue) && (!fb || b.barra === fb)).sort((a, b) => b.jornada.localeCompare(a.jornada) || a.venue.localeCompare(b.venue) || a.barra.localeCompare(b.barra, 'es', { numeric: true })); }
+function renderBar() {
+  const rows = barRows(), hA = heat(rows.map(b => b.alta + b.media), 1);
+  $('#barT').innerHTML = `<table><thead><tr><th class="l">Noche</th><th>Local</th><th style="text-align:left">Barra</th><th>Ventas</th><th>Pedidos</th><th>Operadores</th><th>Alta</th><th>Media</th><th>Baja</th><th>Reembolsos</th><th>$ reembolsado</th><th>Invitaciones</th><th>Controlados</th><th>Horario</th></tr></thead><tbody>` +
+    rows.map(b => `<tr><td class="l">${dia(b.jornada)} ${fmtSem(b.jornada)}</td><td>${esc(vName(b.venue))}</td><td style="text-align:left">${esc(b.barra)}</td><td>${money(b.ventas)}</td><td>${num(b.pedidos)}</td><td>${b.operadores}</td><td style="${hA(b.alta + b.media)};color:${b.alta ? 'var(--alta)' : ''}">${b.alta}</td><td>${b.media}</td><td class="mut">${b.baja}</td><td>${b.reembolsos}</td><td>${money(b.monto_reemb)}</td><td>${b.invitaciones}</td><td>${b.pedidos ? pct(b.controlados / b.pedidos) : '—'}</td><td class="mut">${esc(b.primera || '')}–${esc(b.ultima || '')}</td></tr>`).join('') + '</tbody></table>' +
+    (rows.length ? '' : '<p class="mut" style="padding:10px">Sin datos.</p>');
+}
+function render() {
+  const bars = [...new Set(D.barras.filter(b => inV(b.venue)).map(b => b.barra))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  for (const s of ['#opBar', '#barBar']) { const cur = $(s).value; $(s).innerHTML = '<option value="">Todas las barras</option>' + bars.map(b => `<option${b === cur ? ' selected' : ''}>${esc(b)}</option>`).join(''); }
+  renderOps(); if (!$('#t-loc').hidden) renderLoc(); renderBar();
+}
+// ---------- CSV (para Excel en español: ; y coma decimal)
+function dl(name, head, rows) {
+  const c = v => v == null ? '' : typeof v === 'number' ? String(Math.round(v * 100) / 100).replace('.', ',') : /[;"\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+  const blob = new Blob(['﻿' + [head, ...rows].map(r => r.map(c).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+}
+$('#csvOps').onclick = () => { const W = weeks(); dl(`operadores_${$('#opMetric').value}.csv`, ['local', 'operador', ...W.map(w => 'sem ' + w), 'periodo', 'noches'], opsRows.map(({ g }) => [vName(g.venue), g.name, ...g.vals, g.total, g.tot.noches.size])); };
+$('#csvLoc').onclick = () => { const { W, G } = locAgg(), m = LOCM[$('#locMetric').value]; dl(`locales_${$('#locMetric').value}.csv`, ['local', ...W.map(w => 'sem ' + w), 'periodo'], [...G.keys()].sort().map(v => [vName(v), ...W.map(w => G.get(v).w[w] ? m.f(G.get(v).w[w]) : null), m.f(G.get(v).tot)])); };
+$('#csvBar').onclick = () => { const cols = ['jornada', 'venue', 'barra', 'ventas', 'pedidos', 'operadores', 'alta', 'media', 'baja', 'reembolsos', 'monto_reemb', 'invitaciones', 'controlados', 'primera', 'ultima']; dl('noches_barras.csv', cols, barRows().map(b => cols.map(c => b[c]))); };
+
+// ---------- reconstruir noches que faltan (desde Easygoband, a través del servidor)
+let filling = false;
+$('#btnFill').onclick = async () => {
+  if (filling) { filling = false; return; }
+  const have = new Set((D.todas || D.noche).map(n => n.venue + '|' + n.jornada)), venues = Object.keys(NAMES).filter(inV), days = [];
+  for (let t = Date.parse($('#desde').value + 'T12:00:00Z'); t <= Date.parse($('#hasta').value + 'T12:00:00Z'); t += 864e5) days.push(new Date(t).toISOString().slice(0, 10));
+  const today = new Date(Date.now() - 11 * 3600e3).toISOString().slice(0, 10); // la jornada en curso no se cierra todavía
+  const todo = days.filter(d => d < today).flatMap(d => venues.filter(v => !have.has(v + '|' + d)).map(v => [v, d]));
+  if (!todo.length) { $('#st').textContent = 'no falta ninguna noche en este rango'; return; }
+  filling = true; $('#btnFill').textContent = '■ Detener'; let ok = 0, vacias = 0, err = 0;
+  for (let i = 0; i < todo.length && filling; i++) {
+    const [v, d] = todo[i]; $('#st').className = 'st'; $('#st').textContent = `reconstruyendo ${i + 1}/${todo.length} · ${vName(v)} ${dia(d)} ${fmtSem(d)}…`;
+    try { const r = await fetch(`${await base()}/${v}/control/cierre/rebuild?date=${d}`, { headers: { 'x-api-key': tok() } }); const j = await r.json(); if (!r.ok || j.error) err++; else if (j.pedidos) ok++; else vacias++; } catch { err++; }
+  }
+  filling = false; $('#btnFill').textContent = 'Completar noches faltantes';
+  await load(); $('#st').textContent += ` · reconstruidas ${ok}, sin ventas ${vacias}${err ? ', con error ' + err : ''}`;
+};
+
+// ---------- eventos
+fillSel('#opMetric', OPM, 'opM'); fillSel('#locMetric', LOCM, 'locM');
+$('#opMetric').onchange = () => { ls.set('opM', $('#opMetric').value); renderOps(); };
+$('#locMetric').onchange = () => { ls.set('locM', $('#locMetric').value); renderLoc(); };
+$('#opBar').onchange = renderOps; $('#opQ').oninput = renderOps; $('#opMin').onchange = renderOps; $('#barBar').onchange = renderBar;
+$('#venues').onclick = e => { const c = e.target.closest('.chip'); if (!c) return; const all = [...$('#venues').querySelectorAll('.chip')].map(x => x.dataset.v);
+  if (!selV.size) all.forEach(v => selV.add(v)); selV.has(c.dataset.v) ? selV.delete(c.dataset.v) : selV.add(c.dataset.v); if (selV.size === all.length || !selV.size) selV.clear();
+  ls.set('venues', [...selV]); [...$('#venues').querySelectorAll('.chip')].forEach(x => x.classList.toggle('on', inV(x.dataset.v))); render(); };
+document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['ops', 'loc', 'bar'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'loc') renderLoc(); });
+$('#btnLoad').onclick = () => { ls.set('range', [$('#desde').value, $('#hasta').value]); load(); };
+$('#btnOut').onclick = () => { ls.set('tok', ''); location.reload(); };
+function showLogin(err) { $('#app').hidden = true; $('#login').hidden = false; $('#tokErr').textContent = err || ''; $('#tok').focus(); }
+$('#btnTok').onclick = () => { const t = $('#tok').value.trim(); if (!t) return; ls.set('tok', t); $('#login').hidden = true; $('#app').hidden = false; load(); };
+$('#tok').onkeydown = e => { if (e.key === 'Enter') $('#btnTok').click(); };
+addEventListener('resize', () => { if (!$('#t-loc').hidden) { clearTimeout(window.__rz); window.__rz = setTimeout(renderLoc, 150); } });
+// rango por defecto: últimas 8 semanas
+const today = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+const [d0, d1] = ls.get('range', [new Date(Date.now() - 56 * 864e5).toISOString().slice(0, 10), today]);
+$('#desde').value = d0; $('#hasta').value = d1 > today ? d1 : today;
+if (!tok()) showLogin(); else { $('#app').hidden = false; load(); }
+})();
+</script>
+</body>
+</html>
