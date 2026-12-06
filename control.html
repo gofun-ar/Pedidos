@@ -462,7 +462,7 @@ async function pullOrders(win) {
     const j = await api(`/devices/orders?limit=1000&offset=0&force_filter_by_device=false&sequence=${st.seq}`);
     const d = j.data || []; if (!d.length) break;
     let past = false;
-    for (const o of d) { const t = Date.parse(o.created_at); if (t >= win.to) { past = true; break; } if (t >= win.from && !excl.includes((o.station?.name || '').toLowerCase())) st.orders.set(o.id, o); }
+    for (const o of d) { const t = Date.parse(o.created_at); if (t >= win.to) { past = true; break; } if (t >= win.from && !excl.includes((o.station?.name || '').toLowerCase())) { if (!st.arr.has(o.id)) st.arr.set(o.id, st.initDone ? Date.now() : t); } if (t >= win.from && !excl.includes((o.station?.name || '').toLowerCase())) st.orders.set(o.id, o); }
     st.seq = d[d.length - 1].sequence;
     if (past || !j.meta?.has_next) break;
   }
@@ -533,14 +533,14 @@ async function tick(win) {
 }
 async function start() {
   if (!cfg.key) { openCfg(); return; }
-  stop(); st.running = true; st.orders.clear(); st.refunds.clear(); st.seen.clear(); st.rfSeq = 0;
+  stop(); st.running = true; st.orders.clear(); st.arr = new Map(); st.initDone = false; st.refunds.clear(); st.seen.clear(); st.rfSeq = 0;
   $('#btnStart').textContent = '■ Detener';
   const win = jornada(cfg.mode === 'live' ? '' : cfg.date); st.win = win;
   $('#status').className = 'pill live'; $('#status').textContent = 'buscando inicio de jornada…';
   try { await loadOps(); st.seq = await findStartSeq(win.from); } catch (e) { $('#status').className = 'pill err'; $('#status').textContent = 'error: ' + e.message; st.running = false; $('#btnStart').textContent = '▶ Iniciar'; return; }
   st.opsTimer = setInterval(loadOps, 5 * 60000);
   if (cfg.mode === 'live') st.lastBeat = 0;
-  await tick(win);
+  await tick(win); st.initDone = true; // de acá en adelante, los 5 min se cuentan desde que el pedido llega a esta pantalla
   if (cfg.mode !== 'live') { st.running = false; $('#btnStart').textContent = '▶ Iniciar'; }
 }
 function stop() { st.running = false; clearTimeout(st.timer); clearInterval(st.opsTimer); $('#btnStart').textContent = '▶ Iniciar'; }
@@ -647,15 +647,15 @@ function renderLive() {
   $('#lvInfo').textContent = `${os.length} pedidos · ${last10} en los últimos 10 min${cfg.mode === 'live' ? '' : ' (al cierre)'}`;
   // pasar a Controlado los que superan CTL_AUTO_MIN sin confirmar (salvo los que se devolvieron a mano)
   const ctl = ctlMap(); let chg = false;
-  for (const o of os) if (!ctl.m[o.id] && !ctl.hold[o.id] && now - o.t >= CTL_AUTO_MIN * 60000) { ctl.m[o.id] = { at: now, auto: 1 }; chg = true; }
+  for (const o of os) if (!ctl.m[o.id] && !ctl.hold[o.id] && now - arrOf(o) >= CTL_AUTO_MIN * 60000) { ctl.m[o.id] = { at: now, auto: 1 }; chg = true; }
   if (chg) ctlSave();
-  const pend = os.filter(o => !ctl.m[o.id]).sort((a, b) => a.t - b.t); // más viejo primero, como en Gestión de Pedidos
-  const done = os.filter(o => ctl.m[o.id]).sort((a, b) => ctl.m[b.id].at - ctl.m[a.id].at || b.t - a.t);
+  const pend = os.filter(o => !ctl.m[o.id]).sort((a, b) => b.t - a.t); // última venta arriba
+  const done = os.filter(o => ctl.m[o.id]).sort((a, b) => b.t - a.t); // última venta arriba
   $('#lvCntP').textContent = pend.length; $('#lvCntC').textContent = done.length;
   const seen = st.lvSeen || (st.lvSeen = new Set()); const first = !seen.size;
   const opN = o => st.ops[o.op]?.n || (o.op || '').slice(0, 8);
   $('#live').innerHTML = pend.slice(0, 150).map(o => {
-    const age = (now - o.t) / 60000, cls = age < 2 ? 'f0' : age < 4 ? 'f1' : 'f2';
+    const age = (now - o.t) / 60000, left = (now - arrOf(o)) / 60000, cls = left < 2 ? 'f0' : left < 4 ? 'f1' : 'f2';
     const als = alBy.get(o.id) || [], isNew = !first && !seen.has(o.id);
     const tags = [o.lines.some(l => l.inv) ? `<span class="tag inv">Invitación${o.lines.find(l => l.invName)?.invName ? ' · ' + esc(o.lines.find(l => l.invName).invName) : ''}</span>` : '',
       refd.has(o.id) ? '<span class="tag ref">Reembolsado</span>' : '',
@@ -675,6 +675,8 @@ function renderLive() {
 }
 // ---- estado "Controlado" (por local y por jornada, guardado en este dispositivo)
 const CTL_AUTO_MIN = 5;
+// llegada a esta pantalla: si un dispositivo sincroniza tarde, el pedido igual tiene sus 5 min en Por controlar
+const arrOf = o => Math.max(o.t, (st.arr && st.arr.get(o.id)) || 0);
 function ctlMap() {
   const d = st.win ? st.win.d : jornada('').d;
   if (!st.ctl || st.ctl.d !== d) { const s = ls.get('ctl', null); st.ctl = s && s.d === d ? s : { d, m: {}, hold: {} }; st.ctl.hold = st.ctl.hold || {}; }
