@@ -78,7 +78,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const money = v => '$' + Math.round(v || 0).toLocaleString('es-AR');
 const num = (v, d = 0) => v == null || !isFinite(v) ? '—' : (+v).toLocaleString('es-AR', { maximumFractionDigits: d, minimumFractionDigits: d });
 const pct = v => v == null || !isFinite(v) ? '—' : num(v * 100, 1) + '%';
-const NAMES = { jet: 'Jet', jones: 'Jones', lacity: 'La City', lamagica: 'La Mágica', rocabruja: 'Roca Bruja', tokyo: 'Tokyo' };
+const NAMES = { jet: 'Jet', lacity: 'La City', lamagica: 'La Mágica', rocabruja: 'Roca Bruja', tokyo: 'Tokyo' };
 const vName = v => NAMES[v] || v;
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 const dia = d => DIAS[new Date(d + 'T12:00:00Z').getUTCDay()];

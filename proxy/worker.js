@@ -14,7 +14,8 @@
 //   ALLOWED_ORIGINS  (texto)   orígenes permitidos separados por coma. Default: https://gofun-ar.github.io
 //   TG_TOKEN         (secreto) token del bot de Telegram (BotFather)
 //   TG_CHAT          (texto)   chat ID donde llegan las alertas (grupo: número negativo)
-//   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"media","beat":60,"excl":"Oficina"},"jet":{"sev":"media"},"jones":{"off":true},"tokyo":{"chat":"-100..."}}
+//   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"media","beat":60,"excl":"Oficina"},"jet":{"chatLocal":"-100..."},"<local>":{"off":true}}
+//                    chat = grupo general (por defecto TG_CHAT); chatLocal = grupo propio del local, recibe lo mismo además del general
 //   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada, alertas enviadas, marcas de Controlado y el cierre de cada noche
 //   ADMIN_TOKEN      (secreto) clave para leer el historial de cierres (/todos/control/cierre); no la tienen los paneles de los locales
 //
@@ -318,8 +319,9 @@ function safeEqual(a, b) {
   return r === 0;
 }
 
+const RETIRED = ['jones']; // locales que dejaron de usar el sistema: sin panel, sin alertas, sin cierre
 function loadVenues(env) {
-  try { return typeof env.VENUES === 'string' ? JSON.parse(env.VENUES) : (env.VENUES || {}); }
+  try { const v = typeof env.VENUES === 'string' ? JSON.parse(env.VENUES) : (env.VENUES || {}); for (const r of RETIRED) delete v[r]; return v; }
   catch { return null; }
 }
 
@@ -329,7 +331,7 @@ function loadVenues(env) {
 // trae reembolsos (Toolkit), corre el mismo motor del panel y manda a Telegram las alertas nuevas.
 // Jornada 8:00 a 8:00 (hora Argentina). Una alerta se manda una sola vez por jornada.
 // =====================================================================================
-const NAMES = { jet: 'Jet', jones: 'Jones', lacity: 'La City', lamagica: 'La Mágica', rocabruja: 'Roca Bruja', tokyo: 'Tokyo' };
+const NAMES = { jet: 'Jet', lacity: 'La City', lamagica: 'La Mágica', rocabruja: 'Roca Bruja', tokyo: 'Tokyo' };
 const SEVN = { alta: 3, media: 2, baja: 1, ok: 0 };
 const PANEL_URL = 'https://gofun-ar.github.io/Pedidos/control.html?v=';
 const UA = { 'User-Agent': 'gofun-control/1.0', 'Accept': 'application/json' };
@@ -341,7 +343,10 @@ const alertKey = a => [a.rule === 'Reembolso por corrección' ? 'Reembolso' : a.
 
 function alertsConf(env, venue) {
   let all = {}; try { all = env.ALERTS ? (typeof env.ALERTS === 'string' ? JSON.parse(env.ALERTS) : env.ALERTS) : {}; } catch { all = {}; }
-  return Object.assign({ sev: 'media', beat: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: NAMES[venue] || venue }, all['*'] || {}, all[venue] || {});
+  const c = Object.assign({ sev: 'media', beat: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: NAMES[venue] || venue }, all['*'] || {}, all[venue] || {});
+  // destinos: el grupo general (chat) más el grupo del local (chatLocal); se aceptan varios separados por coma
+  c.chat = [...new Set([c.chat, c.chatLocal].flatMap(x => Array.isArray(x) ? x : String(x || '').split(',')).map(x => String(x).trim()).filter(Boolean))];
+  return c;
 }
 
 async function up(v, base, path) {
@@ -407,6 +412,7 @@ async function loadOps(v) {
 }
 
 async function tgSend(env, chat, text) {
+  if (Array.isArray(chat)) { let ok = false; for (const c of chat) if (await tgSend(env, c, text)) ok = true; return ok; } // ok si llegó al menos a un grupo
   if (!env.TG_TOKEN || !chat) return false;
   try {
     const r = await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: text.slice(0, 4000), disable_web_page_preview: true }) });
@@ -645,9 +651,9 @@ async function controlRoute(env, venue, v, action, url) {
   const conf = alertsConf(env, venue);
   if (action === 'status') {
     let s = {}; if (env.DB) { try { await ensureSchema(env); s = await getState(env, venue); } catch (e) { s = { err: e.message }; } }
-    return { venue, telegram: !!(env.TG_TOKEN && conf.chat), db: !!env.DB, sev: conf.sev, off: !!conf.off, jornada: s.j, pedidos: s.n, ultimaVenta: s.last ? hhmmAR(s.last) : null, ultimaCorrida: s.run ? new Date(s.run).toISOString() : null, enviadas: s.sent || 0, ultimo: s.res || null, ultimoCierre: s.cierre || null, reembolsos: s.refErr ? 'error: ' + s.refErr : 'ok' };
+    return { venue, telegram: !!(env.TG_TOKEN && conf.chat.length), grupos: conf.chat.length, db: !!env.DB, sev: conf.sev, off: !!conf.off, jornada: s.j, pedidos: s.n, ultimaVenta: s.last ? hhmmAR(s.last) : null, ultimaCorrida: s.run ? new Date(s.run).toISOString() : null, enviadas: s.sent || 0, ultimo: s.res || null, ultimoCierre: s.cierre || null, reembolsos: s.refErr ? 'error: ' + s.refErr : 'ok' };
   }
-  if (action === 'test') return { ok: await tgSend(env, conf.chat, `🧪 Prueba de alertas automáticas — ${conf.name}\nSi ves esto, el servidor puede avisarte aunque no haya ninguna pantalla abierta.`) };
+  if (action === 'test') { const grupos = []; for (const c of conf.chat) grupos.push({ chat: c, ok: await tgSend(env, c, `🧪 Prueba de alertas automáticas — ${conf.name}\nSi ves esto, el servidor puede avisarte aunque no haya ninguna pantalla abierta.`) }); return { ok: grupos.some(g => g.ok), grupos }; }
   if (action === 'dry') { const d = url.searchParams.get('date'); if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return { error: 'date=AAAA-MM-DD' }; return dryRun(v, d); }
   return { error: 'acción desconocida' };
 }
@@ -712,6 +718,20 @@ export default {
     }
     if (request.method !== 'GET') return json(405, { error: 'Solo lectura (GET)' }, cors);
 
+    // /todos/control/telegram-chats (ADMIN_TOKEN): grupos donde está el bot, con su chat id, para cargarlos en ALERTS
+    if (url.pathname === '/todos/control/telegram-chats' && request.method === 'GET') {
+      const key = request.headers.get('x-api-key') || url.searchParams.get('key') || '';
+      if (!env.ADMIN_TOKEN || !safeEqual(key, env.ADMIN_TOKEN)) return json(401, { error: 'Token inválido' }, cors);
+      if (!env.TG_TOKEN) return json(500, { error: 'Falta TG_TOKEN' }, cors);
+      try {
+        const r = await (await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/getUpdates?allowed_updates=${encodeURIComponent('["message","my_chat_member","channel_post"]')}`)).json();
+        if (!r.ok) return json(502, { error: r.description || 'Telegram no respondió' }, cors);
+        const m = new Map();
+        for (const u of r.result || []) { const c = (u.message || u.my_chat_member || u.channel_post || {}).chat; if (c && c.type !== 'private') m.set(c.id, { id: String(c.id), grupo: c.title || '', tipo: c.type }); }
+        const conf = {}; for (const vn of Object.keys(loadVenues(env) || {})) conf[vn] = alertsConf(env, vn).chat;
+        return json(200, { grupos: [...m.values()], configurados: conf, nota: 'Si un grupo no aparece, mandá cualquier mensaje en ese grupo (con el bot adentro) y volvé a abrir este link.' }, cors);
+      } catch (e) { return json(500, { error: e.message }, cors); }
+    }
     // /<local|todos>/control/cierre?tabla=noche|operadores|barras|alertas&desde=&hasta=&formato=json|csv  (requiere ADMIN_TOKEN)
     // /<local>/control/cierre/rebuild?date=AAAA-MM-DD                                                   (token del panel o ADMIN_TOKEN)
     const ci = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/cierre(\/rebuild)?$/i);
