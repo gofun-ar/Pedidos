@@ -179,7 +179,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
     refundLateMin: 10, refundOpMax: 15, refundSellerMax: 4, // reembolsos hechos por un supervisor / ventas reembolsadas de un mismo bartender
     pinWindowSec: 120,
     regularMinOrders: 8, regularShare: 0.9,
-    overrideMinObs: 10,
+    tableSt: 'mesa|despacho', // mesas y despacho: una mesa compra toda la noche a su mozo y trae invitaciones; sin 'pulsera recurrente' ni 'invitaciones concentradas'
     gapBreakMin: 20,
   };
   const SEV = { alta: 3, media: 2, baja: 1, ok: 0 };
@@ -230,18 +230,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
       }
     }
 
-    // ---- 1. precio distinto al de lista (override) y pedidos en $0 sin invitación
-    const priceObs = {};
-    for (const o of orders) for (const l of o.lines) if (!l.inv) { const m = priceObs[l.id] || (priceObs[l.id] = {}); m[l.p] = (m[l.p] || 0) + 1; }
-    const listPrice = {};
-    for (const id in priceObs) { const e = Object.entries(priceObs[id]); const tot = e.reduce((a, x) => a + x[1], 0); if (tot >= cfg.overrideMinObs) listPrice[id] = +e.sort((a, b) => b[1] - a[1])[0][0]; }
-    for (const o of orders) {
-      for (const l of o.lines) {
-        const lp = listPrice[l.id];
-        if (!l.inv && lp != null && l.p < lp) add(l.p === 0 ? 'alta' : 'media', 'Precio bajo lista', o, `${l.q}× ${l.n} cobrado a ${money(l.p)} (lista ${money(lp)}) · pedido #${o.ref}`, [o.id]);
-      }
-      if (o.amt === 0 && o.lines.every(l => !l.inv) && o.units > 0) add('alta', 'Pedido en $0', o, `Pedido #${o.ref} sin cobro ni invitación: ${o.lines.map(l => l.q + '× ' + l.n).join(', ')}`, [o.id]);
-    }
+    // ---- 1. (sin reglas de precio: los bartenders no pueden cambiar precios ni hacer descuentos)
 
     // Acepta dos formatos: backoffice Gofun (/backoffice/events/{id}/order-refunds: order_id, operator_id, created_at)
     // y Toolkit v2 (/transactions tipo ORDER_REFUND: original_transaction_id, operator, moment, amount en centavos).
@@ -256,6 +245,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
       return null;
     }).filter(r => r && r.amt > 0).sort((a, b) => a.t - b.t); // los reembolsos por $0 no tienen impacto: se ignoran
     const isShared = st => !!cfg.sharedCardSt && new RegExp(cfg.sharedCardSt, 'i').test(st || '');
+    const isTable = st => !!cfg.tableSt && new RegExp(cfg.tableSt, 'i').test(st || '');
     const refundedIds = new Set(refunds.filter(r => r.orig).map(r => r.orig.id)), refundedIdsAll = refundedIds;
 
     // ---- 2. duplicados (si alguno de los dos pedidos tiene reembolso, queda como solucionado)
@@ -341,7 +331,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
 
     // ---- 6. invitaciones concentradas
     for (const k in O) {
-      const p = O[k], s = S[p.st]; if (p.inv < cfg.invMinUnits) continue;
+      const p = O[k], s = S[p.st]; if (p.inv < cfg.invMinUnits || isTable(p.st)) continue;
       const restInvShare = (s.inv - p.inv) / Math.max(1, s.units - p.units);
       const share = p.inv / p.units; const lift = restInvShare > 0 ? share / restInvShare : Infinity;
       if (lift >= cfg.invLiftThr) add('baja', 'Invitaciones concentradas', { t: p.ts[p.ts.length - 1], st: p.st, op: p.op }, `${p.inv} unidades con invitación (${Math.round(share * 100)}% de sus unidades) vs ${(restInvShare * 100).toFixed(1)}% en el resto de ${p.st}`, []);
@@ -391,7 +381,7 @@ dialog label{display:block;margin:10px 0 4px;color:var(--mut);font-size:12px}dia
 
     // ---- 9. pulsera recurrente con un mismo operador
     const byUid = {};
-    for (const o of orders) if (o.uid && !isShared(o.st)) (byUid[o.uid] = byUid[o.uid] || []).push(o);
+    for (const o of orders) if (o.uid && !isShared(o.st) && !isTable(o.st)) (byUid[o.uid] = byUid[o.uid] || []).push(o);
     for (const uid in byUid) {
       const os = byUid[uid]; if (os.length < cfg.regularMinOrders) continue;
       const c = {}; os.forEach(o => c[o.op] = (c[o.op] || 0) + 1);
