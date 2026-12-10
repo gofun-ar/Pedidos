@@ -14,7 +14,7 @@
 //   ALLOWED_ORIGINS  (texto)   orígenes permitidos separados por coma. Default: https://gofun-ar.github.io
 //   TG_TOKEN         (secreto) token del bot de Telegram (BotFather)
 //   TG_CHAT          (texto)   chat ID donde llegan las alertas (grupo: número negativo)
-//   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"media","beat":60,"excl":"Oficina"},"jet":{"chatLocal":"-100..."},"<local>":{"off":true}}
+//   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"media","beat":60,"endMin":60,"excl":"Oficina"},"jet":{"chatLocal":"-100..."},"<local>":{"off":true}}  (beat: 0 apaga el aviso de inicio y de cierre; endMin: minutos sin ventas para el cierre)
 //                    chat = grupo general (por defecto TG_CHAT); chatLocal = grupo propio del local, recibe lo mismo además del general
 //   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada, alertas enviadas, marcas de Controlado y el cierre de cada noche
 //   ADMIN_TOKEN      (secreto) clave para leer el historial de cierres (/todos/control/cierre); no la tienen los paneles de los locales
@@ -333,7 +333,7 @@ const alertKey = a => [a.rule === 'Reembolso por corrección' ? 'Reembolso' : a.
 
 function alertsConf(env, venue) {
   let all = {}; try { all = env.ALERTS ? (typeof env.ALERTS === 'string' ? JSON.parse(env.ALERTS) : env.ALERTS) : {}; } catch { all = {}; }
-  const c = Object.assign({ sev: 'media', beat: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: NAMES[venue] || venue }, all['*'] || {}, all[venue] || {});
+  const c = Object.assign({ sev: 'media', beat: 60, endMin: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: NAMES[venue] || venue }, all['*'] || {}, all[venue] || {});
   // destinos: el grupo general (chat) más el grupo del local (chatLocal); se aceptan varios separados por coma
   c.chat = [...new Set([c.chat, c.chatLocal].flatMap(x => Array.isArray(x) ? x : String(x || '').split(',')).map(x => String(x).trim()).filter(Boolean))];
   return c;
@@ -459,7 +459,7 @@ async function runVenue(env, venue, v, now) {
     s.seq = p.seq; res.nuevos = p.orders.length;
     if (p.orders.length) { await addChunk(env, venue, win.d, 'o', p.orders, now); s.n += p.orders.length; s.last = Math.max(s.last || 0, ...p.orders.map(o => Date.parse(o.created_at))); }
     if (!s.n) { res.idle = 'sin pedidos en la jornada'; return res; }
-    if (!s.last || now - s.last > 4 * 3600e3) { res.idle = 'local cerrado (sin ventas hace 4 h)'; return res; }
+    if (!s.last || (now - s.last > 4 * 3600e3 && s.endLast === s.last)) { res.idle = 'local cerrado (sin ventas hace 4 h)'; return res; }
 
     if (now - (s.opsAt || 0) > 30 * 60e3) { try { s.ops = await loadOps(v); s.opsAt = now; } catch (e) { res.opsErr = e.message; } }
     const refunds = await readChunks(env, venue, win.d, 'r');
@@ -493,7 +493,7 @@ async function runVenue(env, venue, v, now) {
       s.primed = true;
       if (now - k.first > 30 * 60e3 && fresh.length) {
         if (await tgSend(env, conf.chat, `ℹ️ ${head}\nMonitoreo automático iniciado con la noche en curso: ${k.orders} pedidos, ${fresh.length} alertas previas (alta ${k.alta} · media ${k.media}). Las nuevas llegan acá; las anteriores están en el panel.`)) { await markSent(fresh); s.sent += fresh.length; }
-        res.enviadas = 0; res.previas = fresh.length; return res;
+        s.beat = now; s.beatLink = win.d; res.enviadas = 0; res.previas = fresh.length; return res;
       }
     }
     // duplicado ya avisado que después se reembolsó, o reembolso avisado que después se volvió a cobrar: aviso de "solucionado" (una sola vez)
@@ -508,9 +508,17 @@ async function runVenue(env, venue, v, now) {
       if (await tgSend(env, conf.chat, `⚠️ ${head}\n\n${lines.join('\n\n')}`)) { await markSent(fresh); s.sent += fresh.length; res.enviadas = fresh.length; }
       else res.tgErr = 'no se pudo enviar a Telegram';
     }
-    const beat = (+conf.beat || 0) * 60e3;
-    if (beat && now - (s.beat || 0) > beat) {
-      if (await tgSend(env, conf.chat, `✅ ${head} · monitoreo activo · ${k.orders} pedidos · ${moneyAR(k.amt)} · alertas ${k.alta}/${k.media}/${k.baja}${s.refErr ? ' · sin reembolsos: ' + s.refErr : ''}${s.beatLink === win.d ? '' : link}`)) s.beatLink = win.d; s.beat = now;
+    // avisos de estado (conf.beat en 0 los apaga): uno al iniciar la noche y uno al cierre
+    if (+conf.beat) {
+      const stats = `${k.orders} pedidos · ${moneyAR(k.amt)} · alertas ${k.alta}/${k.media}/${k.baja}${s.refErr ? ' · sin reembolsos: ' + s.refErr : ''}`;
+      if (!s.beat) {
+        if (await tgSend(env, conf.chat, `✅ ${head} · monitoreo activo · ${stats}${link}`)) { s.beat = now; s.beatLink = win.d; }
+      }
+      // cierre: pasaron endMin minutos (60) sin ventas en ninguna estación; si después vuelven las ventas, se vuelve a armar
+      const endMs = (+conf.endMin || 60) * 60e3;
+      if (s.last && now - s.last >= endMs && s.endLast !== s.last) {
+        if (await tgSend(env, conf.chat, `🌙 ${head} · cierre de la noche · última venta ${hhmmAR(s.last)} · ${stats}${link}`)) { s.endLast = s.last; res.cierreAviso = true; }
+      }
     }
     return res;
   } catch (e) {
