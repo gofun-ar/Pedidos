@@ -311,7 +311,7 @@ function safeEqual(a, b) {
 
 const RETIRED = ['jones']; // locales que dejaron de usar el sistema: sin panel, sin alertas, sin cierre
 function loadVenues(env) {
-  try { const v = typeof env.VENUES === 'string' ? JSON.parse(env.VENUES) : (env.VENUES || {}); for (const r of RETIRED) delete v[r]; return v; }
+  try { const v = typeof env.VENUES === 'string' ? JSON.parse(env.VENUES) : (env.VENUES || {}); for (const k of Object.keys(env)) { if (!/^VENUE_[A-Z0-9]+$/.test(k)) continue; try { v[k.slice(6).toLowerCase()] = typeof env[k] === 'string' ? JSON.parse(env[k]) : env[k]; } catch {} } for (const r of RETIRED) delete v[r]; return v; }
   catch { return null; }
 }
 
