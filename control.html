@@ -893,6 +893,7 @@ async function loadVenueConfig() {
   const urls = [];
   if (/^https?:/.test(location.protocol)) urls.push(`config/${VENUE}.json`);
   urls.push(`${REPO_CONFIG_BASE}${VENUE}.json`);
+  urls.push(`https://gofun-proxy.gofun-argentina.workers.dev/${encodeURIComponent(VENUE)}/config`);   // locales dados de alta desde el historial
   for (const u of urls) {
     try {
       const r = await fetch(`${u}?_=${Date.now()}`, { cache: 'no-store' });
