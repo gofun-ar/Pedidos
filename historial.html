@@ -44,7 +44,7 @@ td.l small{color:var(--mut)}tr:hover td{background:#ffffff08}tr:hover td.l{backg
   <span class="st" id="st"></span>
   <button id="btnOut" title="Olvidar la clave en este navegador">Salir</button>
 </header>
-<nav><a data-t="ops" class="on">Operadores por semana</a><a data-t="loc">Locales por semana</a><a data-t="bar">Noches y barras</a></nav>
+<nav><a data-t="ops" class="on">Operadores por semana</a><a data-t="loc">Locales por semana</a><a data-t="bar">Noches y barras</a><a data-t="adm">Locales (alta)</a></nav>
 <main>
   <section id="t-ops">
     <div class="row">
@@ -66,6 +66,22 @@ td.l small{color:var(--mut)}tr:hover td{background:#ffffff08}tr:hover td.l{backg
     <div class="row"><select id="barBar"><option value="">Todas las barras</option></select><span style="flex:1"></span><button id="csvBar">⬇ CSV</button></div>
     <div class="tw" id="barT"></div>
     <p class="note">Una fila por noche y barra, con el faltante de Wisk de esa barra esa noche cuando el local hizo el inventario diario. Las noches sin inventario diario quedan para el resumen semanal de Wisk.</p>
+  </section>
+  <section id="t-adm" hidden>
+    <div class="row"><button id="admReload">↻ Actualizar</button><span class="st" id="admSt"></span></div>
+    <div class="tw" id="admT"></div>
+    <h3 style="margin:16px 0 6px">Alta o edición de un local</h3>
+    <div class="row" style="align-items:flex-end">
+      <label class="mut">Código<br><input id="fSlug" placeholder="ej: samsara" size="12"></label>
+      <label class="mut">Nombre<br><input id="fName" placeholder="Samsara" size="16"></label>
+      <label class="mut">Key de Easygoband<br><input id="fKey" type="password" placeholder="solo al crear o cambiar" size="26" autocomplete="off"></label>
+      <label class="mut">IDs de estaciones (coma)<br><input id="fSt" placeholder="4348,4349" size="18"></label>
+      <label class="mut">Grupo(s) Telegram<br><input id="fChat" placeholder="-100123…" size="16"></label>
+      <label class="mut">Consulta (seg)<br><input id="fPoll" type="number" min="2" max="60" value="6" style="width:70px"></label>
+      <button class="pri" id="fSave">Guardar</button>
+    </div>
+    <p class="note">La key de Easygoband se guarda cifrada en el servidor (secreto ENC_KEY) y no vuelve a mostrarse. Los locales fijos (secretos del Worker) no se editan desde acá. Dar de baja un local no borra su historial. Si el servidor no tiene ENC_KEY, el alta se rechaza y te lo avisa.</p>
+    <div id="admOut" class="note"></div>
   </section>
 </main>
 </div>
@@ -267,7 +283,44 @@ $('#opBar').onchange = renderOps; $('#opQ').oninput = renderOps; $('#opMin').onc
 $('#venues').onclick = e => { const c = e.target.closest('.chip'); if (!c) return; const all = [...$('#venues').querySelectorAll('.chip')].map(x => x.dataset.v);
   if (!selV.size) all.forEach(v => selV.add(v)); selV.has(c.dataset.v) ? selV.delete(c.dataset.v) : selV.add(c.dataset.v); if (selV.size === all.length || !selV.size) selV.clear();
   ls.set('venues', [...selV]); [...$('#venues').querySelectorAll('.chip')].forEach(x => x.classList.toggle('on', inV(x.dataset.v))); render(); };
-document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['ops', 'loc', 'bar'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'loc') renderLoc(); });
+// ---------- altas de locales (/todos/admin/venues)
+async function adm(method, qs, body) {
+  const r = await fetch(`${await base()}/todos/admin/venues${qs || ''}`, { method, headers: Object.assign({ 'x-api-key': tok() }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { const e = new Error('Clave incorrecta'); e.auth = true; throw e; }
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status); return j;
+}
+let ADM = [];
+async function loadAdm() {
+  $('#admSt').className = 'st'; $('#admSt').textContent = 'cargando…';
+  try {
+    const j = await adm('GET'); ADM = j.locales || [];
+    $('#admSt').textContent = j.encKey ? '' : 'Falta el secreto ENC_KEY en el Worker: sin eso no se pueden dar de alta locales desde acá';
+    if (!j.encKey) $('#admSt').className = 'st err';
+    const L = 'https://gofun-ar.github.io/Pedidos/';
+    $('#admT').innerHTML = '<table><thead><tr><th class="l">Local</th><th>Origen</th><th>Estado</th><th>Estaciones</th><th>Telegram</th><th class="l">Enlaces</th><th></th></tr></thead><tbody>' + ADM.map(l =>
+      `<tr><td class="l">${esc(l.name)} <small>${esc(l.slug)}</small></td><td>${l.origen === 'D1' ? 'alta desde acá' : 'secreto del Worker'}</td><td>${l.origen === 'D1' ? (l.active ? 'activo' : 'de baja') : 'activo'}</td><td>${l.origen === 'D1' ? esc((l.stationIds || []).join(', ') || '—') : '—'}</td><td>${l.origen === 'D1' ? esc(l.chat || '—') : '—'}</td>` +
+      `<td class="l"><a style="color:var(--baja)" href="${L}index.html?v=${esc(l.slug)}" target="_blank">KDS</a> · <a style="color:var(--baja)" href="${L}control.html?v=${esc(l.slug)}" target="_blank">Control</a></td>` +
+      `<td>${l.origen === 'D1' ? `<button data-ed="${esc(l.slug)}">Editar</button> ${l.active ? `<button data-off="${esc(l.slug)}">Dar de baja</button>` : ''}` : ''}</td></tr>`).join('') + '</tbody></table>';
+  } catch (e) { if (e.auth) { ls.set('tok', ''); showLogin('Clave incorrecta'); return; } $('#admSt').className = 'st err'; $('#admSt').textContent = 'error: ' + e.message; }
+}
+$('#admReload').onclick = loadAdm;
+$('#admT').onclick = async e => {
+  const ed = e.target.dataset.ed, off = e.target.dataset.off;
+  if (ed) { const l = ADM.find(x => x.slug === ed); $('#fSlug').value = l.slug; $('#fName').value = l.name; $('#fKey').value = ''; $('#fSt').value = (l.stationIds || []).join(','); $('#fChat').value = l.chat || ''; $('#fPoll').value = l.pollSec || 6; $('#fSlug').focus(); }
+  if (off && confirm('¿Dar de baja "' + off + '"? Los paneles de ese local dejan de funcionar. El historial queda.')) { try { await adm('DELETE', '?slug=' + encodeURIComponent(off)); loadAdm(); } catch (x) { $('#admSt').className = 'st err'; $('#admSt').textContent = x.message; } }
+};
+$('#fSave').onclick = async () => {
+  const out = $('#admOut'); out.textContent = 'guardando…';
+  try {
+    const slug = $('#fSlug').value.trim().toLowerCase(), exists = ADM.some(l => l.slug === slug && l.origen === 'D1');
+    const r = await adm('POST', '', { slug, name: $('#fName').value.trim() || slug, key: $('#fKey').value.trim() || undefined, chat: $('#fChat').value, pollSec: +$('#fPoll').value || 6,
+      stationIds: $('#fSt').value.split(',').map(x => x.trim()).filter(Boolean).map(Number), active: true });
+    $('#fKey').value = '';
+    out.innerHTML = `${exists ? 'Local actualizado' : 'Local creado'}: <b>${esc(r.slug)}</b><br>KDS: <a style="color:var(--baja)" href="${esc(r.kds)}" target="_blank">${esc(r.kds)}</a><br>Control de Barras: <a style="color:var(--baja)" href="${esc(r.control)}" target="_blank">${esc(r.control)}</a><br>Los paneles toman la configuración del servidor, no hace falta subir nada al repositorio.`;
+    loadAdm();
+  } catch (e) { out.textContent = 'Error: ' + e.message; }
+};
+document.querySelectorAll('nav a').forEach(a => a.onclick = () => { document.querySelectorAll('nav a').forEach(x => x.classList.toggle('on', x === a)); ['ops', 'loc', 'bar', 'adm'].forEach(t => $('#t-' + t).hidden = t !== a.dataset.t); if (a.dataset.t === 'loc') renderLoc(); if (a.dataset.t === 'adm') loadAdm(); });
 $('#btnLoad').onclick = () => { ls.set('range', [$('#desde').value, $('#hasta').value]); load(); };
 $('#btnOut').onclick = () => { ls.set('tok', ''); location.reload(); };
 function showLogin(err) { $('#app').hidden = true; $('#login').hidden = false; $('#tokErr').textContent = err || ''; $('#tok').focus(); }

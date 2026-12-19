@@ -1018,8 +1018,8 @@ function loadLS(key, def, mergeWithDefault) {
   }
 }
 function saveConfig()    { localStorage.setItem(LS.CONFIG,    JSON.stringify(state.config)); }
-function saveServed()    { localStorage.setItem(LS.SERVED,    JSON.stringify(state.servedMap)); }
-function saveRefunded()  { localStorage.setItem(LS.REFUNDED,  JSON.stringify(state.refundedMap)); }
+function saveServed()    { localStorage.setItem(LS.SERVED,    JSON.stringify(state.servedMap)); kdsQueue(); }
+function saveRefunded()  { localStorage.setItem(LS.REFUNDED,  JSON.stringify(state.refundedMap)); kdsQueue(); }
 function saveOrders() {
   try {
     localStorage.setItem(LS.ORDERS, JSON.stringify(state.knownOrders));
@@ -1054,6 +1054,105 @@ function saveOperators() { localStorage.setItem(LS.OPERATORS, JSON.stringify(sta
 function saveSequence()  { localStorage.setItem(LS.SEQ,       String(state.lastSequence)); }
 function saveStations()  { localStorage.setItem(LS.STATIONS,  JSON.stringify(state.stationsMap)); }
 function saveCatalog()   { localStorage.setItem(LS.CATALOG,   JSON.stringify(state.catalogMap)); }
+
+/* ===========================
+   SINCRONIZACIÓN ENTRE PANTALLAS
+   El estado servido / reembolsado se comparte por el Worker (/<local>/kds/state): dos pantallas del mismo
+   local ven lo mismo, y queda guardado cuándo se sirvió cada pedido. Si el Worker no responde (o todavía no
+   tiene esta función), cada pantalla sigue sola con su localStorage, como antes.
+   =========================== */
+const kds = { on: false, url: '', since: 0, snap: {}, timer: null, q: null, busy: false, primed: false, ok: null, last: 0 };
+
+function kdsSetup() {
+  // solo con intermediario: apiUrl = https://<worker>/<local>/ego
+  const m = /^(https?:\/\/[^/]+\/[a-z0-9_-]+)\/ego\/?$/i.exec(state.config.url || '');
+  kds.on = !!(m && state.config.apiKey && state.config.mode === 'live');
+  kds.url = m ? m[1] + '/kds/state' : '';
+}
+function kdsCur() {
+  const cur = {};
+  for (const [id, e] of Object.entries(state.servedMap))   cur[id] = ['served', e.at || 0, e.auto ? 1 : 0];
+  for (const [id, e] of Object.entries(state.refundedMap)) cur[id] = ['refunded', e.at || 0, 0];
+  return cur;
+}
+// lo que cambió acá y todavía no se mandó
+function kdsDiff() {
+  const cur = kdsCur(), out = [];
+  for (const [id, c] of Object.entries(cur)) {
+    const p = kds.snap[id];
+    if (!p || p[0] !== c[0] || p[1] !== c[1]) out.push({ id, st: c[0], at: c[1], auto: c[2], seen: (state.knownOrders[id] || {})._kds_seen_at || null });
+  }
+  for (const id of Object.keys(kds.snap)) {
+    if (cur[id]) continue;
+    if (state.knownOrders[id]) out.push({ id, st: 'pending', at: Date.now() }); // volvió a Pendientes
+    else delete kds.snap[id];                                                    // se limpió por antigüedad: no es un cambio
+  }
+  return out;
+}
+async function kdsReq(method, qs, body) {
+  const r = await fetch(kds.url + (qs || ''), { method, headers: Object.assign({ 'x-api-key': state.config.apiKey }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 404) { kds.on = false; clearInterval(kds.timer); throw new Error('sin sincronización en el servidor'); }
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+function kdsApply(rows, serverWins) {
+  const pend = serverWins ? new Set() : new Set(kdsDiff().map(x => x.id));
+  let changed = false;
+  for (const r of rows) {
+    if (pend.has(r.id)) continue;   // un cambio hecho acá que todavía no se mandó gana sobre lo viejo del servidor
+    if (r.st === 'served')        { state.servedMap[r.id] = r.auto ? { at: r.at, auto: true } : { at: r.at }; delete state.refundedMap[r.id]; kds.snap[r.id] = ['served', r.at, r.auto ? 1 : 0]; }
+    else if (r.st === 'refunded') { state.refundedMap[r.id] = { at: r.at }; delete state.servedMap[r.id]; kds.snap[r.id] = ['refunded', r.at, 0]; }
+    else                          { delete state.servedMap[r.id]; delete state.refundedMap[r.id]; delete kds.snap[r.id]; }
+    changed = true;
+  }
+  if (changed) {   // se escribe directo: no es un cambio local que haya que volver a mandar
+    try { localStorage.setItem(LS.SERVED, JSON.stringify(state.servedMap)); localStorage.setItem(LS.REFUNDED, JSON.stringify(state.refundedMap)); } catch {}
+    if (typeof render === 'function' && state.orders) render();
+  }
+}
+async function kdsPull() {
+  let since = kds.since;
+  for (let page = 0; page < 10; page++) {
+    const j = await kdsReq('GET', '?since=' + since);
+    const rows = j.states || [];
+    if (rows.length) kdsApply(rows, !kds.primed);
+    if (j.more && rows.length) { since = rows[rows.length - 1].t - 1; continue; }
+    kds.since = (j.now || Date.now()) - 5000;   // se superpone 5 s: aplicar dos veces lo mismo no cambia nada
+    return;
+  }
+}
+async function kdsPush() {
+  const diff = kdsDiff();
+  for (let i = 0; i < diff.length; i += 200) {
+    const part = diff.slice(i, i + 200);
+    await kdsReq('POST', '', { states: part });
+    for (const x of part) { if (x.st === 'pending') delete kds.snap[x.id]; else kds.snap[x.id] = [x.st, x.at, x.auto || 0]; }
+  }
+}
+async function kdsSync() {
+  if (!kds.on || kds.busy) return;
+  kds.busy = true;
+  try {
+    if (!kds.primed) { await kdsPull(); kds.primed = true; await kdsPush(); }  // la primera vez manda el servidor; después se manda lo propio
+    else { await kdsPush(); await kdsPull(); }
+    kds.ok = true; kds.last = Date.now();
+  } catch (e) { kds.ok = false; console.warn('[sync]', e.message); }
+  finally { kds.busy = false; }
+}
+function kdsQueue() { if (!kds.on) return; clearTimeout(kds.q); kds.q = setTimeout(kdsSync, 400); }
+function kdsStart() {
+  kdsSetup(); clearInterval(kds.timer);
+  if (!kds.on) return Promise.resolve();
+  kds.primed = false; kds.snap = {}; kds.since = 0;
+  const first = kdsSync();
+  kds.timer = setInterval(kdsSync, 4000);
+  return Promise.race([first, new Promise(r => setTimeout(r, 4000))]);   // no demora el arranque si el servidor tarda
+}
+function kdsStatusText() {
+  if (!kds.url) return 'solo en esta pantalla';
+  if (!kds.on) return 'no disponible en el servidor · solo en esta pantalla';
+  return kds.ok === false ? 'sin conexión · se reintenta' : (kds.ok ? 'activa' : 'conectando…');
+}
 
 function pruneServed() {
   const cutoff = Date.now() - state.config.pruneHours * 3600 * 1000;
@@ -1401,6 +1500,7 @@ async function startPolling() {
     // tarjetas muestren nombre de operador y categoría correcta desde el
     // primer render.
     await Promise.all([fetchOperators(), fetchCatalog()]);
+    await kdsStart();   // trae lo que ya marcaron las otras pantallas antes del primer pedido
     state.operatorsTimer = setInterval(fetchOperators, 5 * 60 * 1000);
     state.catalogTimer = setInterval(fetchCatalog, 5 * 60 * 1000);
   }
@@ -1980,7 +2080,9 @@ async function loadVenueConfig() {
   }
 
   try {
-    const resp = await fetch(`config/${venue}.json?_=${Date.now()}`);
+    let resp = await fetch(`config/${venue}.json?_=${Date.now()}`);
+    // locales dados de alta desde el historial: no tienen JSON en el repo, la config sale del Worker
+    if (!resp.ok) resp = await fetch(`https://gofun-proxy.gofun-argentina.workers.dev/${encodeURIComponent(venue)}/config`, { cache: 'no-store' });
     if (!resp.ok) throw new Error(`Config no encontrada: "${venue}"`);
     const cfg = await resp.json();
 
@@ -2053,6 +2155,9 @@ function openSettings() {
      <span style="color:var(--gf-text-dim);font-size:11px;margin-left:6px;">sequence actual</span><br>
      <span style="font-size:12px;color:var(--gf-text-dim);margin-top:2px;display:block;">
        ${Object.keys(state.knownOrders).length} pedidos en caché
+     </span>
+     <span style="font-size:12px;color:var(--gf-text-dim);margin-top:2px;display:block;">
+       Sincronización entre pantallas: ${kdsStatusText()}
      </span>`;
 
   // Render station checkboxes
@@ -2083,6 +2188,7 @@ function stopPolling() {
   if (state.pollTimer)      { clearInterval(state.pollTimer);      state.pollTimer = null; }
   if (state.operatorsTimer) { clearInterval(state.operatorsTimer); state.operatorsTimer = null; }
   if (state.catalogTimer)   { clearInterval(state.catalogTimer);   state.catalogTimer = null; }
+  clearInterval(kds.timer);
 }
 
 document.getElementById('btnSettings').addEventListener('click', openSettings);
