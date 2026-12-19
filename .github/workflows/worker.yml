@@ -1,0 +1,48 @@
+name: Worker gofun-proxy
+
+on:
+  pull_request:
+    paths: ['proxy/**', 'ctl/**', 'control.html', 'index.html']
+  push:
+    branches: [main]
+    paths: ['proxy/**', 'ctl/**', 'control.html']
+  workflow_dispatch:
+    inputs:
+      desplegar:
+        description: 'Desplegar a Cloudflare (escribir SI)'
+        required: false
+        default: 'NO'
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: worker.js al día y motor idéntico al de control.html
+        run: node proxy/build.mjs --check
+      - name: Sintaxis
+        run: node --check proxy/worker.js
+      - name: Pruebas del Worker con D1 simulado
+        run: node proxy/test_worker.mjs
+      - name: Pruebas de la sincronización del KDS
+        run: node proxy/test_kds_client.mjs
+
+  desplegar:
+    needs: verificar
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.desplegar == 'SI'
+    runs-on: ubuntu-latest
+    environment: produccion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Desplegar
+        working-directory: proxy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy
