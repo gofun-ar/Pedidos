@@ -17,6 +17,8 @@
 //   ALERTS           (texto, opcional) JSON por local: {"*":{"sev":"media","beat":60,"endMin":60,"excl":"Oficina"},"jet":{"chatLocal":"-100..."},"<local>":{"off":true}}  (beat: 0 apaga el aviso de inicio y de cierre; endMin: minutos sin ventas para el cierre)
 //                    chat = grupo general (por defecto TG_CHAT); chatLocal = grupo propio del local, recibe lo mismo además del general
 //   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada, alertas enviadas, marcas de Controlado y el cierre de cada noche
+//   VENUE_<LOCAL>    (secreto, opcional) un local por secreto: {"key": "...", "token": "..."}; se suma a VENUES sin tocarlo
+//   ENC_KEY          (secreto, opcional) texto largo y secreto: cifra las keys de los locales que se dan de alta desde el historial (tabla D1 venues)
 //   ADMIN_TOKEN      (secreto) clave para leer el historial de cierres (/todos/control/cierre); no la tienen los paneles de los locales
 //
 // Seguridad:
@@ -43,7 +45,7 @@ const DEFAULT_ORIGINS = 'https://gofun-ar.github.io';
 function corsHeaders(origin, env) {
   const allowed = (env.ALLOWED_ORIGINS || DEFAULT_ORIGINS).split(',').map(s => s.trim()).filter(Boolean);
   const h = {
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'x-api-key, Accept, Content-Type',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
@@ -67,7 +69,7 @@ function safeEqual(a, b) {
 
 const RETIRED = ['jones']; // locales que dejaron de usar el sistema: sin panel, sin alertas, sin cierre
 function loadVenues(env) {
-  try { const v = typeof env.VENUES === 'string' ? JSON.parse(env.VENUES) : (env.VENUES || {}); for (const r of RETIRED) delete v[r]; return v; }
+  try { const v = typeof env.VENUES === 'string' ? JSON.parse(env.VENUES) : (env.VENUES || {}); for (const k of Object.keys(env)) { if (!/^VENUE_[A-Z0-9]+$/.test(k)) continue; try { v[k.slice(6).toLowerCase()] = typeof env[k] === 'string' ? JSON.parse(env[k]) : env[k]; } catch {} } for (const r of RETIRED) delete v[r]; return v; }
   catch { return null; }
 }
 
@@ -77,6 +79,48 @@ function loadVenues(env) {
 // trae reembolsos (Toolkit), corre el mismo motor del panel y manda a Telegram las alertas nuevas.
 // Jornada 8:00 a 8:00 (hora Argentina). Una alerta se manda una sola vez por jornada.
 // =====================================================================================
+// ---- locales dados de alta desde el historial (tabla D1 "venues")
+// Los locales de VENUES / VENUE_<LOCAL> siempre mandan: si D1 falla o no hay ENC_KEY, todo sigue como antes.
+const te = new TextEncoder(), td = new TextDecoder();
+const toB64 = u8 => btoa(String.fromCharCode(...u8));
+const fromB64 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+async function aesKey(env) {
+  if (!env.ENC_KEY) return null;
+  return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', te.encode(String(env.ENC_KEY))), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function sealKey(env, text) {
+  const k = await aesKey(env); if (!k) throw new Error('Falta el secreto ENC_KEY en el Worker');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return toB64(iv) + '.' + toB64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, te.encode(text))));
+}
+async function openKey(env, sealed) {
+  const k = await aesKey(env); if (!k) return null;
+  const [a, b] = String(sealed).split('.');
+  return td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(a) }, k, fromB64(b)));
+}
+const VCACHE = { t: 0, rows: [] };
+async function dbVenues(env) {
+  if (!env.DB || !env.ENC_KEY) return [];
+  const now = Date.now();
+  if (now - VCACHE.t < 30000) return VCACHE.rows;
+  try {
+    await ensureSchema(env);
+    const { results } = await env.DB.prepare('SELECT slug, name, key_enc, token, chat, stations, poll, start_seq FROM venues WHERE active = 1').all();
+    const rows = [];
+    for (const r of results || []) {
+      try { rows.push({ slug: r.slug, name: r.name, key: await openKey(env, r.key_enc), token: r.token, chat: r.chat || '', stations: JSON.parse(r.stations || '[]'), poll: r.poll, startSeq: r.start_seq }); } catch { /* fila ilegible: se ignora */ }
+    }
+    VCACHE.t = now; VCACHE.rows = rows; return rows;
+  } catch { VCACHE.t = now - 25000; return VCACHE.rows; } // si D1 falla se reintenta en ~5 s con lo último que había
+}
+async function getVenues(env) {
+  const base = loadVenues(env); if (!base) return base;
+  const v = Object.assign({}, base);
+  for (const r of await dbVenues(env)) if (!v[r.slug] && r.key) v[r.slug] = { key: r.key, token: r.token, name: r.name, chat: r.chat, db: true, stations: r.stations, poll: r.poll, startSeq: r.startSeq };
+  for (const x of RETIRED) delete v[x];
+  return v;
+}
+
 const NAMES = { jet: 'Jet', lacity: 'La City', lamagica: 'La Mágica', rocabruja: 'Roca Bruja', tokyo: 'Tokyo' };
 const SEVN = { alta: 3, media: 2, baja: 1, ok: 0 };
 const PANEL_URL = 'https://gofun-ar.github.io/Pedidos/control.html?v=';
@@ -87,9 +131,9 @@ const hhmmAR = t => new Date(t - 3 * 3600e3).toISOString().slice(11, 16);
 const moneyAR = v => '$' + Math.round(v).toLocaleString('es-AR');
 const alertKey = a => [a.rule === 'Reembolso por corrección' ? 'Reembolso' : a.rule, a.st, a.op, a.live ? 'live' : '', a.ev[0] || (a.rule === 'Barra en silencio' ? a.t : '')].join('|');
 
-function alertsConf(env, venue) {
+function alertsConf(env, venue, v) {
   let all = {}; try { all = env.ALERTS ? (typeof env.ALERTS === 'string' ? JSON.parse(env.ALERTS) : env.ALERTS) : {}; } catch { all = {}; }
-  const c = Object.assign({ sev: 'media', beat: 60, endMin: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: NAMES[venue] || venue }, all['*'] || {}, all[venue] || {});
+  const c = Object.assign({ sev: 'media', beat: 60, endMin: 60, excl: 'Oficina', chat: env.TG_CHAT || '', name: (v && v.name) || NAMES[venue] || venue, chatLocal: (v && v.chat) || '' }, all['*'] || {}, all[venue] || {});
   // destinos: el grupo general (chat) más el grupo del local (chatLocal); se aceptan varios separados por coma
   c.chat = [...new Set([c.chat, c.chatLocal].flatMap(x => Array.isArray(x) ? x : String(x || '').split(',')).map(x => String(x).trim()).filter(Boolean))];
   return c;
@@ -175,6 +219,11 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS ctl_sent (venue TEXT, jornada TEXT, k TEXT, t INTEGER, PRIMARY KEY (venue, jornada, k))',
   'CREATE TABLE IF NOT EXISTS ctl_marks (venue TEXT, jornada TEXT, id TEXT, at INTEGER, hold INTEGER, t INTEGER, PRIMARY KEY (venue, jornada, id))',
   'CREATE INDEX IF NOT EXISTS ctl_marks_t ON ctl_marks (venue, jornada, t)',
+  // estado servido / reembolsado de Gestión de Pedidos, compartido entre pantallas del mismo local
+  'CREATE TABLE IF NOT EXISTS kds_state (venue TEXT, id TEXT, st TEXT, at INTEGER, seen INTEGER, auto INTEGER, t INTEGER, PRIMARY KEY (venue, id))',
+  'CREATE INDEX IF NOT EXISTS kds_state_t ON kds_state (venue, t)',
+  // locales dados de alta desde el historial (la key de Easygoband se guarda cifrada con ENC_KEY)
+  'CREATE TABLE IF NOT EXISTS venues (slug TEXT PRIMARY KEY, name TEXT, key_enc TEXT, token TEXT, chat TEXT, stations TEXT, poll INTEGER, start_seq INTEGER, active INTEGER, created INTEGER)',
 ];
 const ensureSchema = env => env.DB.batch(SCHEMA.map(s => env.DB.prepare(s)));
 async function getState(env, venue) { const r = await env.DB.prepare('SELECT data FROM ctl_state WHERE venue = ?').bind(venue).first(); return r ? JSON.parse(r.data) : {}; }
@@ -193,7 +242,7 @@ async function readChunks(env, venue, j, kind) {
 
 // ---- una corrida para un local
 async function runVenue(env, venue, v, now) {
-  const conf = alertsConf(env, venue);
+  const conf = alertsConf(env, venue, v);
   if (conf.off) return { venue, off: true };
   const win = jornadaOf(now);
   let s = await getState(env, venue);
@@ -285,7 +334,7 @@ async function runVenue(env, venue, v, now) {
 }
 
 async function runAll(env, now = Date.now()) {
-  const venues = loadVenues(env) || {};
+  const venues = (await getVenues(env)) || {};
   if (!env.DB) return [{ error: 'Falta el enlace D1 "DB"' }];
   await ensureSchema(env);
   const out = [];
@@ -360,7 +409,7 @@ async function cierreFromChunks(env, venue, s, conf) {
 }
 // reconstruye una fecha desde Easygoband (para noches anteriores o si el servidor no corrió esa noche)
 async function cierreRebuild(env, venue, v, date) {
-  const conf = alertsConf(env, venue), win = jornadaOf(Date.parse(date + 'T15:00:00Z'));
+  const conf = alertsConf(env, venue, v), win = jornadaOf(Date.parse(date + 'T15:00:00Z'));
   if (win.to > Date.now()) return { error: 'la jornada todavía no terminó' };
   const excl = String(conf.excl || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
   const seq = await findStartSeq(v, win.from);
@@ -402,7 +451,7 @@ const toCsv = (cols, rows) => '﻿' + [cols.join(';'), ...rows.map(r => cols.map
 
 // endpoints /<local>/control/{status,test,dry} (requieren el token del panel)
 async function controlRoute(env, venue, v, action, url) {
-  const conf = alertsConf(env, venue);
+  const conf = alertsConf(env, venue, v);
   if (action === 'status') {
     let s = {}; if (env.DB) { try { await ensureSchema(env); s = await getState(env, venue); } catch (e) { s = { err: e.message }; } }
     return { venue, telegram: !!(env.TG_TOKEN && conf.chat.length), grupos: conf.chat.length, db: !!env.DB, sev: conf.sev, off: !!conf.off, jornada: s.j, pedidos: s.n, ultimaVenta: s.last ? hhmmAR(s.last) : null, ultimaCorrida: s.run ? new Date(s.run).toISOString() : null, enviadas: s.sent || 0, ultimo: s.res || null, ultimoCierre: s.cierre || null, reembolsos: s.refErr ? 'error: ' + s.refErr : 'ok' };
@@ -427,7 +476,7 @@ export default {
     //   POST { j, id, at, hold }         at = hora de la confirmación (null si se devolvió a Por controlar); hold = 1 si se devolvió
     const mk = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/marks$/i);
     if (mk) {
-      const venues = loadVenues(env) || {}; const vn = mk[1].toLowerCase(), v = venues[vn];
+      const venues = (await getVenues(env)) || {}; const vn = mk[1].toLowerCase(), v = venues[vn];
       if (!v || !v.token) return json(404, { error: 'Local no configurado' }, cors);
       if (!safeEqual(request.headers.get('x-api-key') || '', v.token)) return json(401, { error: 'Token inválido' }, cors);
       if (!env.DB) return json(500, { error: 'Falta el enlace D1 "DB"' }, cors);
@@ -459,10 +508,99 @@ export default {
         return json(405, { error: 'Método no permitido' }, cors);
       } catch (e) { return json(500, { error: e.message }, cors); }
     }
+    // /<local>/kds/state: estado servido / reembolsado de Gestión de Pedidos, compartido entre las pantallas del local
+    //   GET  ?since=<ms>               -> { states: [{ id, st, at, seen, auto, t }], now, more }   st: served | refunded | pending
+    //   POST { states: [{ id, st, at, seen, auto }] }  (hasta 200)    pending = el pedido volvió a Pendientes
+    const ks = url.pathname.match(/^\/([a-z0-9_-]+)\/kds\/state$/i);
+    if (ks) {
+      const venues = (await getVenues(env)) || {}; const vn = ks[1].toLowerCase(), v = venues[vn];
+      if (!v || !v.token) return json(404, { error: 'Local no configurado' }, cors);
+      if (!safeEqual(request.headers.get('x-api-key') || '', v.token)) return json(401, { error: 'Token inválido' }, cors);
+      if (!env.DB) return json(500, { error: 'Falta el enlace D1 "DB"' }, cors);
+      try {
+        await ensureSchema(env);
+        const now = Date.now();
+        if (request.method === 'GET') {
+          const since = Math.max(+url.searchParams.get('since') || 0, now - 864e5);
+          const { results } = await env.DB.prepare('SELECT id, st, at, seen, auto, t FROM kds_state WHERE venue = ? AND t > ? ORDER BY t LIMIT 5000').bind(vn, since).all();
+          return json(200, { states: results || [], now, more: (results || []).length >= 5000 }, cors);
+        }
+        if (request.method === 'POST') {
+          let b; try { b = await request.json(); } catch { return json(400, { error: 'JSON inválido' }, cors); }
+          const list = Array.isArray(b.states) ? b.states : [];
+          if (!list.length || list.length > 200) return json(400, { error: 'states: 1 a 200' }, cors);
+          const st = [];
+          for (const x of list) {
+            if (typeof x.id !== 'string' || !x.id || x.id.length > 64) return json(400, { error: 'id inválido' }, cors);
+            if (!['served', 'refunded', 'pending'].includes(x.st)) return json(400, { error: 'st inválido' }, cors);
+            st.push(env.DB.prepare('INSERT INTO kds_state (venue, id, st, at, seen, auto, t) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(venue, id) DO UPDATE SET st = excluded.st, at = excluded.at, seen = excluded.seen, auto = excluded.auto, t = excluded.t')
+              .bind(vn, x.id, x.st, Math.round(+x.at) || now, x.seen ? Math.round(+x.seen) : null, x.auto ? 1 : 0, now));
+          }
+          st.push(env.DB.prepare('DELETE FROM kds_state WHERE venue = ? AND t < ?').bind(vn, now - 3 * 864e5));
+          await env.DB.batch(st);
+          return json(200, { ok: true, t: now }, cors);
+        }
+        return json(405, { error: 'Método no permitido' }, cors);
+      } catch (e) { return json(500, { error: e.message }, cors); }
+    }
+    // /<local>/config: configuración de un local dado de alta desde el historial (los demás siguen usando config/<local>.json del repo)
+    const cf = url.pathname.match(/^\/([a-z0-9_-]+)\/config$/i);
+    if (cf && request.method === 'GET') {
+      const vn = cf[1].toLowerCase(), v = ((await getVenues(env)) || {})[vn];
+      if (!v || !v.db) return json(404, { error: 'Local no configurado' }, cors);
+      const o = url.origin;
+      return json(200, Object.assign({ venueName: v.name || vn, apiKey: v.token, stationIds: v.stations || [], apiUrl: `${o}/${vn}/ego`, toolkitUrl: `${o}/${vn}/tk`, pollSec: v.poll || 6 }, v.startSeq > 0 ? { startSequence: v.startSeq } : {}), cors);
+    }
+    // /todos/admin/venues (ADMIN_TOKEN): alta, edición y baja de locales
+    //   GET                         -> { encKey, locales: [...] }
+    //   POST { slug, name, key?, chat, stationIds, pollSec, startSequence, active }   crea o edita (key solo al crear o para cambiarla)
+    //   DELETE ?slug=...            -> da de baja el local (no borra su historial)
+    if (url.pathname === '/todos/admin/venues') {
+      const key = request.headers.get('x-api-key') || '';
+      if (!env.ADMIN_TOKEN || !safeEqual(key, env.ADMIN_TOKEN)) return json(401, { error: 'Token inválido' }, cors);
+      if (!env.DB) return json(500, { error: 'Falta el enlace D1 "DB"' }, cors);
+      try {
+        await ensureSchema(env);
+        const fixed = loadVenues(env) || {};
+        if (request.method === 'GET') {
+          const { results } = await env.DB.prepare('SELECT slug, name, token, chat, stations, poll, start_seq, active, created FROM venues ORDER BY slug').all();
+          const locales = [...Object.keys(fixed).filter(x => !RETIRED.includes(x)).map(x => ({ slug: x, name: NAMES[x] || x, origen: 'secreto' })),
+            ...(results || []).map(r => ({ slug: r.slug, name: r.name, origen: 'D1', token: r.token, chat: r.chat, stationIds: JSON.parse(r.stations || '[]'), pollSec: r.poll, startSequence: r.start_seq, active: !!r.active, created: r.created }))];
+          return json(200, { encKey: !!env.ENC_KEY, locales }, cors);
+        }
+        if (request.method === 'POST') {
+          if (!env.ENC_KEY) return json(503, { error: 'Falta el secreto ENC_KEY en el Worker (cualquier texto largo y secreto): con eso se cifran las keys de Easygoband que se cargan desde acá' }, cors);
+          let b; try { b = await request.json(); } catch { return json(400, { error: 'JSON inválido' }, cors); }
+          const slug = String(b.slug || '').toLowerCase();
+          if (!/^[a-z0-9]{2,24}$/.test(slug)) return json(400, { error: 'slug: 2 a 24 letras o números, sin espacios' }, cors);
+          if (fixed[slug]) return json(409, { error: `"${slug}" ya existe como local fijo (secreto del Worker); no se puede pisar desde acá` }, cors);
+          const old = await env.DB.prepare('SELECT key_enc, token, created FROM venues WHERE slug = ?').bind(slug).first();
+          const k = String(b.key || '').trim();
+          if (!old && !k) return json(400, { error: 'Falta la key de Easygoband del local' }, cors);
+          const keyEnc = k ? await sealKey(env, k) : old.key_enc;
+          const token = old ? old.token : [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, '0')).join('');
+          const stationIds = (Array.isArray(b.stationIds) ? b.stationIds : []).map(Number).filter(n => Number.isInteger(n) && n > 0);
+          const chat = String(b.chat || '').split(',').map(x => x.trim()).filter(x => /^-?\d+$/.test(x)).join(',');
+          await env.DB.prepare('INSERT INTO venues (slug, name, key_enc, token, chat, stations, poll, start_seq, active, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET name = excluded.name, key_enc = excluded.key_enc, chat = excluded.chat, stations = excluded.stations, poll = excluded.poll, start_seq = excluded.start_seq, active = excluded.active')
+            .bind(slug, String(b.name || slug).slice(0, 60), keyEnc, token, chat, JSON.stringify(stationIds), Math.min(60, Math.max(2, +b.pollSec || 6)), Math.max(0, Math.round(+b.startSequence) || 0), b.active === false ? 0 : 1, old ? old.created : Date.now()).run();
+          VCACHE.t = 0;
+          const o = url.origin;
+          return json(200, { ok: true, slug, token, config: `${o}/${slug}/config`, kds: `https://gofun-ar.github.io/Pedidos/index.html?v=${slug}`, control: `https://gofun-ar.github.io/Pedidos/control.html?v=${slug}` }, cors);
+        }
+        if (request.method === 'DELETE') {
+          const slug = String(url.searchParams.get('slug') || '').toLowerCase();
+          if (!/^[a-z0-9]{2,24}$/.test(slug)) return json(400, { error: 'slug inválido' }, cors);
+          await env.DB.prepare('UPDATE venues SET active = 0 WHERE slug = ?').bind(slug).run();
+          VCACHE.t = 0;
+          return json(200, { ok: true }, cors);
+        }
+        return json(405, { error: 'Método no permitido' }, cors);
+      } catch (e) { return json(500, { error: e.message }, cors); }
+    }
     // /<local>/control/wisk  POST { rows: [{ jornada, barra, faltante, sobrante, neto, ventas, detalle, desde, hasta, noches }] }
     const wk = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/wisk$/i);
     if (wk && request.method === 'POST') {
-      const vn = wk[1].toLowerCase(), v = (loadVenues(env) || {})[vn], key = request.headers.get('x-api-key') || '';
+      const vn = wk[1].toLowerCase(), v = ((await getVenues(env)) || {})[vn], key = request.headers.get('x-api-key') || '';
       if (!v) return json(404, { error: 'Local no configurado' }, cors);
       if (!(env.ADMIN_TOKEN && safeEqual(key, env.ADMIN_TOKEN)) && !(v.token && safeEqual(key, v.token))) return json(401, { error: 'Token inválido' }, cors);
       if (!env.DB) return json(500, { error: 'Falta el enlace D1 "DB"' }, cors);
@@ -482,7 +620,7 @@ export default {
         if (!r.ok) return json(502, { error: r.description || 'Telegram no respondió' }, cors);
         const m = new Map();
         for (const u of r.result || []) { const c = (u.message || u.my_chat_member || u.channel_post || {}).chat; if (c && c.type !== 'private') m.set(c.id, { id: String(c.id), grupo: c.title || '', tipo: c.type }); }
-        const conf = {}; for (const vn of Object.keys(loadVenues(env) || {})) conf[vn] = alertsConf(env, vn).chat;
+        const conf = {}, all = (await getVenues(env)) || {}; for (const vn of Object.keys(all)) conf[vn] = alertsConf(env, vn, all[vn]).chat;
         return json(200, { grupos: [...m.values()], configurados: conf, nota: 'Si un grupo no aparece, mandá cualquier mensaje en ese grupo (con el bot adentro) y volvé a abrir este link.' }, cors);
       } catch (e) { return json(500, { error: e.message }, cors); }
     }
@@ -490,7 +628,7 @@ export default {
     // /<local>/control/cierre/rebuild?date=AAAA-MM-DD                                                   (token del panel o ADMIN_TOKEN)
     const ci = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/cierre(\/rebuild)?$/i);
     if (ci && request.method === 'GET') {
-      const vn = ci[1].toLowerCase(), venues = loadVenues(env) || {}, v = venues[vn], key = request.headers.get('x-api-key') || url.searchParams.get('key') || '';
+      const vn = ci[1].toLowerCase(), venues = (await getVenues(env)) || {}, v = venues[vn], key = request.headers.get('x-api-key') || url.searchParams.get('key') || '';
       const admin = !!env.ADMIN_TOKEN && safeEqual(key, env.ADMIN_TOKEN);
       if (!env.DB) return json(500, { error: 'Falta el enlace D1 "DB"' }, cors);
       try {
@@ -514,7 +652,7 @@ export default {
     // /<local>/control/<acción>: estado y prueba de las alertas automáticas
     const c = url.pathname.match(/^\/([a-z0-9_-]+)\/control\/(status|test|dry)$/i);
     if (c) {
-      const venues = loadVenues(env) || {}; const v = venues[c[1].toLowerCase()];
+      const venues = (await getVenues(env)) || {}; const v = venues[c[1].toLowerCase()];
       if (!v || !v.token) return json(404, { error: 'Local no configurado' }, cors);
       if (!safeEqual(request.headers.get('x-api-key') || '', v.token)) return json(401, { error: 'Token inválido' }, cors);
       try { return json(200, await controlRoute(env, c[1].toLowerCase(), v, c[2].toLowerCase(), url), cors); }
@@ -529,7 +667,7 @@ export default {
 
     if (!ALLOW[api].some(re => re.test(rest))) return json(403, { error: `Ruta no permitida: ${rest}` }, cors);
 
-    const venues = loadVenues(env);
+    const venues = await getVenues(env);
     if (!venues) return json(500, { error: 'VENUES mal configurado (JSON inválido)' }, cors);
     const v = venues[venue];
     if (!v || !v.key || !v.token) return json(404, { error: `Local no configurado: ${venue}` }, cors);

@@ -1,0 +1,16 @@
+# Despliegue del Worker gofun-proxy con wrangler (lo usa el workflow "Desplegar Worker").
+# Los secretos (VENUES, VENUE_*, ADMIN_TOKEN, TG_TOKEN, ENC_KEY) NO van acá: quedan en Cloudflare.
+name = "gofun-proxy"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# conserva las variables cargadas desde el panel de Cloudflare (ALERTS, ALLOWED_ORIGINS, TG_CHAT…)
+keep_vars = true
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gofun_control"
+database_id = "COMPLETAR-ID-DE-LA-BASE-D1"   # Cloudflare > D1 > gofun_control > ID
