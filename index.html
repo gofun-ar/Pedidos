@@ -1079,6 +1079,7 @@ function kdsCur() {
 function kdsDiff() {
   const cur = kdsCur(), out = [];
   for (const [id, c] of Object.entries(cur)) {
+    if (c[2]) continue;   // archivado automático: cada pantalla lo hace sola, no se sube (evita miles de filas)
     const p = kds.snap[id];
     if (!p || p[0] !== c[0] || p[1] !== c[1]) out.push({ id, st: c[0], at: c[1], auto: c[2], seen: (state.knownOrders[id] || {})._kds_seen_at || null });
   }
@@ -1099,6 +1100,7 @@ function kdsApply(rows, serverWins) {
   const pend = serverWins ? new Set() : new Set(kdsDiff().map(x => x.id));
   let changed = false;
   for (const r of rows) {
+    if (r.auto) continue;           // lo archivado automáticamente no se copia entre pantallas
     if (pend.has(r.id)) continue;   // un cambio hecho acá que todavía no se mandó gana sobre lo viejo del servidor
     if (r.st === 'served')        { state.servedMap[r.id] = r.auto ? { at: r.at, auto: true } : { at: r.at }; delete state.refundedMap[r.id]; kds.snap[r.id] = ['served', r.at, r.auto ? 1 : 0]; }
     else if (r.st === 'refunded') { state.refundedMap[r.id] = { at: r.at }; delete state.servedMap[r.id]; kds.snap[r.id] = ['refunded', r.at, 0]; }
