@@ -65,6 +65,18 @@ await ok('kds/state: se limpia lo de más de 3 días', async () => {
   assert.equal(db.prepare("SELECT COUNT(*) n FROM kds_state WHERE id='viejo'").get().n, 0);
 });
 
+await ok('kds/state: el archivado automático no se guarda ni se devuelve, y se limpia lo que dejó el código anterior', async () => {
+  db.prepare("INSERT INTO kds_state (venue, id, st, at, seen, auto, t) VALUES ('jet','viejo-auto','served',1,NULL,1,?)").run(Date.now());
+  let r = await j(await call('/jet/kds/state?since=0', { key: 'TOK_JET' }));
+  assert.ok(!r.body.states.some(x => x.id === 'viejo-auto'), 'GET no devuelve automáticas');
+  r = await j(await call('/jet/kds/state', { method: 'POST', key: 'TOK_JET', body: { states: [{ id: 'auto-nuevo', st: 'served', at: Date.now(), auto: 1 }, { id: 'manual-nuevo', st: 'served', at: Date.now() }] } }));
+  assert.equal(r.status, 200);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM kds_state WHERE id='auto-nuevo'").get().n, 0, 'POST ignora automáticas');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM kds_state WHERE id='manual-nuevo'").get().n, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM kds_state WHERE auto = 1").get().n, 0, 'se borró lo automático anterior');
+  r = await j(await call('/jet/kds/state', { method: 'POST', key: 'TOK_JET', body: { states: [{ id: 'solo-auto', st: 'served', at: 1, auto: 1 }] } }));
+  assert.equal(r.status, 200, 'un lote solo de automáticas no falla');
+});
 await ok('admin/venues: sin token 401; sin ENC_KEY el alta da 503', async () => {
   assert.equal((await call('/todos/admin/venues', { key: 'malo' })).status, 401);
   assert.equal((await call('/todos/admin/venues', { method: 'POST', key: 'ADM', body: { slug: 'nuevo', key: 'K' } })).status, 503);

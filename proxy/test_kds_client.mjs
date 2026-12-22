@@ -48,9 +48,16 @@ await ok('volver a Pendientes en A se propaga', async () => {
   delete A.state.refundedMap['1']; await A.kdsSync(); await B.kdsSync();
   assert.ok(!B.state.refundedMap['1'] && !B.state.servedMap['1']);
 });
-await ok('auto-archivado viaja con su marca auto', async () => {
+await ok('el auto-archivado NO se sube ni se copia entre pantallas', async () => {
   A.state.servedMap['2'] = { at: 7000, auto: true }; await A.kdsSync(); await B.kdsSync();
-  assert.deepEqual(B.state.servedMap['2'], { at: 7000, auto: true });
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM kds_state WHERE id='2'").get().n, 0, 'no debe llegar al servidor');
+  assert.ok(!B.state.servedMap['2']);
+  // filas automáticas que ya existen en el servidor (de pantallas con el código anterior) tampoco se copian
+  const now = Date.now();
+  for (let i = 0; i < 300; i++) db.prepare("INSERT INTO kds_state (venue, id, st, at, seen, auto, t) VALUES ('jet', ?, 'served', ?, NULL, 1, ?)").run('old' + i, 1, now);
+  await B.kdsSync();
+  assert.ok(!Object.keys(B.state.servedMap).some(k => k.startsWith('old')), 'no deben llenar el localStorage');
+  A.state.servedMap['2'] = { at: 7000 }; A.state.knownOrders['2'] = { _kds_seen_at: 1000 }; await A.kdsSync();   // marcado a mano sí viaja
 });
 await ok('se manda cuándo vio el pedido la pantalla (métricas de preparación)', async () => {
   const r = db.prepare("SELECT seen FROM kds_state WHERE id='2'").get(); assert.equal(r.seen, 1000);

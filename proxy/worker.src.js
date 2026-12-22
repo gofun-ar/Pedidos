@@ -509,7 +509,7 @@ export default {
       } catch (e) { return json(500, { error: e.message }, cors); }
     }
     // /<local>/kds/state: estado servido / reembolsado de Gestión de Pedidos, compartido entre las pantallas del local
-    //   GET  ?since=<ms>               -> { states: [{ id, st, at, seen, auto, t }], now, more }   st: served | refunded | pending
+    //   GET  ?since=<ms>               -> { states: [{ id, st, at, seen, auto, t }], now, more }   st: served | refunded | pending (sin las filas de archivado automático)
     //   POST { states: [{ id, st, at, seen, auto }] }  (hasta 200)    pending = el pedido volvió a Pendientes
     const ks = url.pathname.match(/^\/([a-z0-9_-]+)\/kds\/state$/i);
     if (ks) {
@@ -522,7 +522,7 @@ export default {
         const now = Date.now();
         if (request.method === 'GET') {
           const since = Math.max(+url.searchParams.get('since') || 0, now - 864e5);
-          const { results } = await env.DB.prepare('SELECT id, st, at, seen, auto, t FROM kds_state WHERE venue = ? AND t > ? ORDER BY t LIMIT 5000').bind(vn, since).all();
+          const { results } = await env.DB.prepare('SELECT id, st, at, seen, auto, t FROM kds_state WHERE venue = ? AND auto = 0 AND t > ? ORDER BY t LIMIT 5000').bind(vn, since).all();
           return json(200, { states: results || [], now, more: (results || []).length >= 5000 }, cors);
         }
         if (request.method === 'POST') {
@@ -533,10 +533,11 @@ export default {
           for (const x of list) {
             if (typeof x.id !== 'string' || !x.id || x.id.length > 64) return json(400, { error: 'id inválido' }, cors);
             if (!['served', 'refunded', 'pending'].includes(x.st)) return json(400, { error: 'st inválido' }, cors);
+            if (x.auto) continue;   // el archivado automático lo hace cada pantalla sola: no se guarda (pantallas con el código anterior todavía lo mandan)
             st.push(env.DB.prepare('INSERT INTO kds_state (venue, id, st, at, seen, auto, t) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(venue, id) DO UPDATE SET st = excluded.st, at = excluded.at, seen = excluded.seen, auto = excluded.auto, t = excluded.t')
               .bind(vn, x.id, x.st, Math.round(+x.at) || now, x.seen ? Math.round(+x.seen) : null, x.auto ? 1 : 0, now));
           }
-          st.push(env.DB.prepare('DELETE FROM kds_state WHERE venue = ? AND t < ?').bind(vn, now - 3 * 864e5));
+          st.push(env.DB.prepare('DELETE FROM kds_state WHERE venue = ? AND (t < ? OR auto = 1)').bind(vn, now - 3 * 864e5));   // también limpia las filas automáticas que dejó el código anterior
           await env.DB.batch(st);
           return json(200, { ok: true, t: now }, cors);
         }
