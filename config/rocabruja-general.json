@@ -1,0 +1,11 @@
+{
+  "venueName": "DNK Barra General Mesas",
+  "apiKey": "gf__ZAs7uhC8fRM6QEuo7v6c6lfxKvy2zVb",
+  "startSequence": 6895811,
+  "stationIds": [
+    4359
+  ],
+  "apiUrl": "https://gofun-proxy.gofun-argentina.workers.dev/rocabruja/ego",
+  "toolkitUrl": "https://gofun-proxy.gofun-argentina.workers.dev/rocabruja/tk",
+  "pollSec": 6
+}
