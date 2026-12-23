@@ -1,6 +1,7 @@
 {
   "venueName": "La Mágica",
   "apiKey": "gf_rD2BDaDjmz29F3lc9oZcZq_HSQCNbLIu",
+  "startSequence": 6895811,
   "apiUrl": "https://gofun-proxy.gofun-argentina.workers.dev/lamagica/ego",
   "toolkitUrl": "https://gofun-proxy.gofun-argentina.workers.dev/lamagica/tk",
   "pollSec": 6

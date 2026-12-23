@@ -1,0 +1,11 @@
+{
+  "venueName": "Samsara Barra Palapa",
+  "apiKey": "852bc1e856577c465735cfbf60187591945828d78bbe53cd",
+  "startSequence": 6905856,
+  "stationIds": [
+    4351
+  ],
+  "apiUrl": "https://gofun-proxy.gofun-argentina.workers.dev/samsara/ego",
+  "toolkitUrl": "https://gofun-proxy.gofun-argentina.workers.dev/samsara/tk",
+  "pollSec": 6
+}
