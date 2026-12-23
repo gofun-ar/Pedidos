@@ -11,9 +11,11 @@ const stmt = sql => ({ sql, args: [], bind(...a) { const n = stmt(sql); n.args =
   async all() { return { results: db.prepare(sql).all(...this.args) }; } });
 const DB = { prepare: stmt, async batch(list) { for (const s of list) await s.run(); return []; } };
 
+let up2 = null;      // respuesta simulada propia de una prueba
 const upstream = []; // llamadas que el Worker hace a Easygoband
 globalThis.fetch = async (u, o = {}) => {
   upstream.push({ url: String(u), key: (o.headers || {})['x-api-key'] });
+  if (up2) return up2(String(u));
   return new Response(JSON.stringify({ data: [], transactions: [], event: { id: 1 } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
 
@@ -36,6 +38,27 @@ await ok('local VENUE_<LOCAL> (secreto aparte) funciona', async () => {
   assert.equal(upstream[0].key, 'KEY_SAM');
 });
 await ok('origen no autorizado sigue rechazado', async () => { assert.equal((await call('/jet/ego/devices/configuration', { key: 'TOK_JET', origin: 'https://malo.example' })).status, 403); });
+
+await ok('el intermediario devuelve solo los campos permitidos', async () => {
+  const S = 'SECRETO', full = {
+    operators: [{ id: 'o1', name: 'Ana', surname: 'Ruiz', pin: S, tag_id: S, profile_id: 3, station_id: 7, nuevo: S }],
+    configuration: { event: { id: 60, name: 'Jet', totp_secret: S, attachment: S }, catalogs: [{ id: 1, products: [{ id: 5, vat: { id: 67 } }], invitations: [{ id: 72, token_id: 76, name: 'RRPP' }] }],
+      profiles: [{ id: 3, name: 'Venta', configuration: S }], stations: [{ id: 7, name: 'Barra 1', type: 'POS' }], payment_methods: [{ id: 9, name: 'Tarjeta', type: 'CARD', configuration: { client_credential: S, authorization_code: S } }], otra: S },
+    user: { user: { id: 'u1', name: 'Box 1', surname: null, email: S, document: S, phone_number: S, tag_id: S, pin: S, public_seed: S }, balance: { prepay: 1 }, tickets: [S] } };
+  const get = p => call(p, { key: 'TOK_JET' }).then(r => r.text());
+  try {
+    up2 = u => Response.json(u.includes('/user/') ? full.user : u.endsWith('operators') ? full.operators : full.configuration);
+    const o = await get('/jet/ego/devices/operators'), c = await get('/jet/ego/devices/configuration'), us = await get('/jet/tk/user/u1');
+    for (const x of [o, c, us]) assert.ok(!x.includes(S), x);
+    assert.deepEqual(JSON.parse(o), [{ id: 'o1', name: 'Ana', surname: 'Ruiz', profile_id: 3, station_id: 7 }]);
+    assert.equal(JSON.parse(c).catalogs[0].products[0].vat.id, 67); assert.equal(JSON.parse(c).catalogs[0].invitations[0].token_id, 76); assert.equal(JSON.parse(c).event.id, 60);
+    assert.deepEqual(JSON.parse(us), { user: { id: 'u1', name: 'Box 1', surname: null } });
+    up2 = () => new Response(S, { status: 200 });   // no es JSON
+    let r = await call('/jet/ego/devices/operators', { key: 'TOK_JET' }); assert.equal(r.status, 502); assert.ok(!(await r.text()).includes(S));
+    up2 = () => new Response(S, { status: 504 });
+    r = await call('/jet/tk/user/u1', { key: 'TOK_JET' }); assert.equal(r.status, 504); assert.ok(!(await r.text()).includes(S));
+  } finally { up2 = null; }
+});
 
 await ok('kds/state: auth, alta, lectura incremental, pending, validaciones', async () => {
   assert.equal((await call('/jet/kds/state', { key: 'malo' })).status, 401);

@@ -29,6 +29,8 @@ jobs:
         run: node proxy/test_worker.mjs
       - name: Pruebas de la sincronización del KDS
         run: node proxy/test_kds_client.mjs
+      - name: IVA y subtotales del KDS
+        run: node proxy/test_kds_iva.mjs
 
   desplegar:
     needs: verificar

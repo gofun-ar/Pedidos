@@ -5,6 +5,8 @@
   "stationIds": [
     1697
   ],
+  "foodVatId": 246,
+  "drinkVatId": 228,
   "apiUrl": "https://gofun-proxy.gofun-argentina.workers.dev/lacity/ego",
   "toolkitUrl": "https://gofun-proxy.gofun-argentina.workers.dev/lacity/tk",
   "pollSec": 6

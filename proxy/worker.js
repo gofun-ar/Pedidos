@@ -284,6 +284,25 @@ const ALLOW = {
   tk: [/^\/transactions$/, /^\/user\/[A-Za-z0-9-]+$/],   // /user/{id}: nombre del tag (skills de mesas)
 };
 
+// Respuestas con lista de campos permitidos: sale solo lo que usan los paneles y los skills.
+// Un campo nuevo de Easygoband no sale hasta agregarlo acá.
+const pick = (o, keys) => { const r = {}; if (o && typeof o === 'object') for (const k of keys) if (k in o) r[k] = o[k]; return r; };
+const pickAll = (a, keys) => (Array.isArray(a) ? a.map(x => pick(x, keys)) : []);
+const cleanOperators = d => pickAll(Array.isArray(d) ? d : (d && (d.operators || d.data)), ['id', 'name', 'surname', 'profile_id', 'station_id']);
+const cleanConfiguration = d => ({
+  event: pick(d && d.event, ['id', 'name', 'currency_symbol', 'end_date', 'created_at']),
+  catalogs: (d && d.catalogs) || [],
+  stations: pickAll(d && d.stations, ['id', 'name', 'type', 'event_id', 'zone', 'catalog', 'payment_method_ids', 'hidden']),
+  profiles: pickAll(d && d.profiles, ['id', 'name', 'event_id', 'hidden']),
+  access_groups: pickAll(d && d.access_groups, ['id', 'name', 'event_id', 'hidden']),
+  payment_methods: pickAll(d && d.payment_methods, ['id', 'name', 'type']),
+});
+const cleanUser = d => ({ user: pick(d && d.user, ['id', 'name', 'surname']) });   // los skills de Jet solo usan el nombre
+const CLEAN = {
+  ego: [[/^\/devices\/operators$/, cleanOperators], [/^\/devices\/configuration$/, cleanConfiguration]],
+  tk: [[/^\/user\//, cleanUser]],
+};
+
 const DEFAULT_ORIGINS = 'https://gofun-ar.github.io';
 
 function corsHeaders(origin, env) {
@@ -930,6 +949,14 @@ export default {
     const headers = new Headers(cors);
     headers.set('Content-Type', resp.headers.get('Content-Type') || 'application/json');
     headers.set('Cache-Control', 'no-store');
+    const clean = (CLEAN[api].find(([re]) => re.test(rest)) || [])[1];
+    if (clean) {
+      // si falla, nunca se reenvía la respuesta original: podría traer lo que se quiere ocultar
+      if (!resp.ok) return json(resp.status, { error: `Easygoband respondió ${resp.status}` }, cors);
+      let data; try { data = await resp.json(); } catch { return json(502, { error: 'Respuesta inválida de Easygoband' }, cors); }
+      headers.set('Content-Type', 'application/json; charset=utf-8');
+      return new Response(JSON.stringify(clean(data)), { status: 200, headers });
+    }
     return new Response(resp.body, { status: resp.status, headers });
   },
 

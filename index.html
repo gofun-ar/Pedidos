@@ -1232,8 +1232,10 @@ async function fetchCatalog() {
     const map = {};
     let productCount = 0;
     for (const catalog of catalogs) {
-      for (const p of (catalog.products || [])) {
-        if (p.id == null) continue;
+      // los productos vienen sueltos en el catálogo y también dentro de sus categorías
+      const all = [...(catalog.products || []), ...(catalog.categories || []).flatMap(c => c.products || [])];
+      for (const p of all) {
+        if (p.id == null || String(p.id) in map) continue;
         map[String(p.id)] = (p.vat && p.vat.id != null) ? Number(p.vat.id) : null;
         productCount++;
       }
@@ -1276,7 +1278,7 @@ function slimTransaction(t) {
       value:                l.value,
       price:                l.price,
       item_entity:          l.item_entity,
-      itemId:               l.itemId,
+      item_id:              l.item_id,
       parent_order_line_id: l.parent_order_line_id,
     })),
     order_payments: (Array.isArray(t.order_payments) ? t.order_payments : []).map(p => ({
@@ -1343,6 +1345,14 @@ function getOperatorName(operatorId) {
   return full || '';
 }
 
+// IVA de una línea de producto: el que se aplicó en la venta (sub-línea TAX, cuyo item_id es el id del IVA)
+// y, si el pedido no lo trae (por ejemplo pagado con invitaciones), el del producto en el catálogo.
+function vatIdOfLine(line, lines) {
+  const tax = lines.find(x => (x.item_entity || '').toUpperCase() === 'TAX' && x.item_id != null && String(x.parent_order_line_id) === String(line.id));
+  if (tax) return Number(tax.item_id);
+  return line.item_id != null ? (state.catalogMap[String(line.item_id)] ?? null) : null;
+}
+
 // Resuelve la categoría (comida/bebida/otros) de un producto a partir del
 // vat.id de su catálogo (mismo criterio que usa printer_app.jar para separar
 // los tickets). Todo lo que no matchea food ni drink cae en "otros" — así
@@ -1379,13 +1389,12 @@ function normalizeTransaction(t) {
   const topProducts = lines
     .filter(l => (l.item_entity || '').toUpperCase() === 'PRODUCT' && !l.parent_order_line_id)
     .map(l => {
-      const vatId = l.itemId != null ? state.catalogMap[String(l.itemId)] : null;
       return {
         name: l.name || '',
         qty: l.quantity || 1,
-        price: Number(l.value ?? l.price ?? 0),
+        price: Number(l.price ?? 0),   // precio por unidad (l.value viene vacío en los productos: en las líneas TAX es la alícuota)
         lineId: l.id,
-        category: categoryOfVat(vatId ?? null),
+        category: categoryOfVat(vatIdOfLine(l, lines)),
       };
     });
 
@@ -1396,10 +1405,12 @@ function normalizeTransaction(t) {
     return n === 'iva' || n === 'tax' || n === 'vat' || n === 'impuesto' || n.startsWith('iva ');
   };
   for (const p of topProducts) {
-    p.modifiers = lines
+    const mods = lines
       .filter(l => l.parent_order_line_id && String(l.parent_order_line_id) === String(p.lineId))
-      .filter(l => !isTaxLike(l.name))
-      .map(m => ({ name: m.name || '', qty: m.quantity || 1 }));
+      .filter(l => (l.item_entity || '').toUpperCase() !== 'TAX' && !isTaxLike(l.name));
+    p.modifiers = mods.map(m => ({ name: m.name || '', qty: m.quantity || 1 }));
+    // Total de la línea: unidades × precio, más los modificadores con precio
+    p.subtotal = p.qty * p.price + mods.reduce((s, m) => s + (m.quantity || 1) * (Number(m.price) || 0), 0);
   }
 
   // Total: suma de order_payments[].amount
@@ -1838,7 +1849,7 @@ function aggregateProducts(orders) {
       const key = p.name;
       const existing = map.get(key) || { qty: 0, subtotal: 0 };
       existing.qty += p.qty;
-      existing.subtotal += p.price || 0;  // p.price = l.value = total de la línea (ya incluye qty)
+      existing.subtotal += p.subtotal ?? (p.qty * (p.price || 0));
       totalItems += p.qty;
       map.set(key, existing);
     }
@@ -2106,8 +2117,8 @@ async function loadVenueConfig() {
       stationIds:   over.stationIds  !== undefined ? over.stationIds  : (cfg.stationIds  || []),
       pollSec:      over.pollSec     !== undefined ? over.pollSec     : (cfg.pollSec     || 3),
       pruneHours:   over.pruneHours  !== undefined ? over.pruneHours  : (cfg.pruneHours  || 6),
-      foodVatId:    over.foodVatId   !== undefined ? over.foodVatId   : (cfg.foodVatId   ?? null),
-      drinkVatId:   over.drinkVatId  !== undefined ? over.drinkVatId  : (cfg.drinkVatId  ?? null),
+      foodVatId:    over.foodVatId   != null ? over.foodVatId   : (cfg.foodVatId   ?? null),
+      drinkVatId:   over.drinkVatId  != null ? over.drinkVatId  : (cfg.drinkVatId  ?? null),
       categories:   over.categories  !== undefined ? over.categories  : (cfg.categories  || DEFAULT_CONFIG.categories),
     };
     saveConfig();
