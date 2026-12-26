@@ -19,6 +19,7 @@
 //   DB               (enlace D1) base gofun_control: guarda cursor, pedidos de la jornada, alertas enviadas, marcas de Controlado y el cierre de cada noche
 //   VENUE_<LOCAL>    (secreto, opcional) un local por secreto: {"key": "...", "token": "..."}; se suma a VENUES sin tocarlo
 //   ENC_KEY          (secreto, opcional) texto largo y secreto: cifra las keys de los locales que se dan de alta desde el historial (tabla D1 venues)
+//   GOFUN_API_KEY    (secreto) apikey de la API backoffice de Gofun, con permiso de escritura. Sirve para TODOS los eventos: el código la usa solo en el evento 502 (catálogo automático de Samsara)
 //   ADMIN_TOKEN      (secreto) clave para leer el historial de cierres (/todos/control/cierre); no la tienen los paneles de los locales
 //
 // Seguridad:
@@ -724,6 +725,80 @@ async function controlRoute(env, venue, v, action, url) {
   return { error: 'acción desconocida' };
 }
 
+// ===== CATÁLOGO AUTOMÁTICO DE SAMSARA (evento 502) =====
+// 00:00 a 11:59 (hora de Buenos Aires) las estaciones usan "Noche"; 12:00 a 23:59, "After".
+// Usa la API backoffice de Gofun con el secreto GOFUN_API_KEY. Esa key sirve para TODOS los eventos,
+// por eso acá todo está fijo al evento 502 y a estas estaciones y catálogos: si un id no pertenece al 502, no se escribe nada.
+const CATSW = { base: 'https://api-gofun.go-fun.cloud/prod-v2/backoffice', event: 502, stations: [4370, 4351, 4350, 4349, 4348], after: 2947, noche: 2948, win: 30 };
+const arParts = t => { const d = new Date(t - 3 * 3600e3); return { date: d.toISOString().slice(0, 10), h: d.getUTCHours(), m: d.getUTCMinutes() }; };
+const catSlot = t => { const p = arParts(t); const noche = p.h < 12; return { key: p.date + (noche ? '|N' : '|A'), cat: noche ? CATSW.noche : CATSW.after, name: noche ? 'Noche' : 'After', min: (p.h % 12) * 60 + p.m }; };
+async function catApi(env, method, path, body) {
+  const r = await fetch(CATSW.base + path, { method, headers: { 'x-api-key': env.GOFUN_API_KEY, 'Accept': 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  let j = null; if (r.status !== 204) { try { j = await r.json(); } catch {} }
+  return { status: r.status, ok: r.ok, body: j };
+}
+// el mismo cuerpo que arma el formulario del panel (serialize de la estación); solo cambia catalog_id
+const stationBody = (s, catalogId) => ({
+  event_id: s.event_id, id: s.id, name: s.name, type: s.type,
+  zone_id: s.zone ? s.zone.id : null, zone_in_id: s.zone_in ? s.zone_in.id : null, zone_out_id: s.zone_out ? s.zone_out.id : null,
+  recharge_concepts: s.recharge_concepts && s.recharge_concepts.length ? s.recharge_concepts : null,
+  catalog_id: catalogId,
+  payment_method_ids: s.payment_method_ids && s.payment_method_ids.length ? s.payment_method_ids : null,
+  discount_ids: s.discounts && s.discounts.length ? s.discounts.map(d => d.id) : null,
+  allowed_access_group_ids: s.allowed_access_group_ids && s.allowed_access_group_ids.length ? s.allowed_access_group_ids : null,
+  default_topup_amounts: s.default_topup_amounts && s.default_topup_amounts.length ? s.default_topup_amounts : null,
+});
+// todo salvo el catálogo debe quedar igual después del cambio
+const stationSig = s => JSON.stringify({ ...stationBody(s, 0), hidden: !!s.hidden });
+async function catSetOne(env, id, target) {
+  const g = await catApi(env, 'GET', `/stations/${id}`);
+  if (!g.ok || !g.body) return { id, ok: false, err: `GET ${g.status}` };
+  const s = g.body;
+  if (s.event_id !== CATSW.event || s.id !== id || s.type !== 'POS') return { id, ok: false, err: `no es una estación POS del evento ${CATSW.event}` };
+  const cur = s.catalog ? s.catalog.id : null;
+  if (cur === target) return { id, ok: true, cambio: false, catalogo: cur };
+  const p = await catApi(env, 'PUT', `/stations/${id}`, stationBody(s, target));
+  if (!p.ok) return { id, ok: false, err: `PUT ${p.status}` };
+  const v = await catApi(env, 'GET', `/stations/${id}`);
+  const ok = v.ok && v.body && v.body.catalog && v.body.catalog.id === target && stationSig(v.body) === stationSig(s);
+  if (!ok) { // algo más cambió o el catálogo no quedó: volver atrás
+    await catApi(env, 'PUT', `/stations/${id}`, stationBody(s, cur));
+    return { id, ok: false, err: 'verificación fallida, se restauró el catálogo anterior' };
+  }
+  return { id, ok: true, cambio: true, de: cur, catalogo: target };
+}
+async function catCheck(env) { // los catálogos de destino tienen que seguir siendo After y Noche del evento 502
+  const c = await catApi(env, 'GET', `/events/${CATSW.event}/catalogs`);
+  if (!c.ok || !Array.isArray(c.body)) return `catálogos GET ${c.status}`;
+  for (const [id, n] of [[CATSW.after, 'after'], [CATSW.noche, 'noche']]) { const x = c.body.find(k => k.id === id); if (!x || x.event_id !== CATSW.event || String(x.name).trim().toLowerCase() !== n) return `el catálogo ${id} ya no es "${n}" del evento ${CATSW.event}`; }
+  return null;
+}
+async function catSwitch(env, now = Date.now(), force = false) {
+  if (!env.GOFUN_API_KEY) return { skip: 'sin GOFUN_API_KEY' };
+  const slot = catSlot(now);
+  if (!force && slot.min >= CATSW.win) return { skip: 'fuera de ventana' };
+  if (!env.DB) return { skip: 'sin D1' };
+  await ensureSchema(env);
+  const st = await getState(env, 'sys-catalogos');
+  if (!force && st.done === slot.key) return { skip: 'ya aplicado' };
+  const v = ((await getVenues(env)) || {}).samsara;
+  const chat = alertsConf(env, 'samsara', v).chat;
+  const bad = await catCheck(env);
+  const res = []; if (!bad) for (const id of CATSW.stations) res.push(await catSetOne(env, id, slot.cat));
+  const fail = bad ? [bad] : res.filter(r => !r.ok).map(r => `${r.id}: ${r.err}`);
+  if (!fail.length) {
+    await putState(env, 'sys-catalogos', { ...st, done: slot.key, at: now, errSent: null });
+    const ch = res.filter(r => r.cambio).map(r => r.id);
+    if (ch.length) await tgSend(env, chat, `🔄 Samsara — catálogo ${slot.name} activo (${hhmmAR(now)})\nEstaciones cambiadas: ${ch.join(', ')}`);
+    return { slot: slot.key, catalogo: slot.name, res };
+  }
+  if (st.errSent !== slot.key) { // un aviso por tramo; sigue reintentando cada minuto dentro de la ventana
+    await tgSend(env, chat, `⚠️ Samsara — NO se pudo poner el catálogo ${slot.name} (${hhmmAR(now)})\n${fail.join('\n')}\nSigue reintentando durante ${CATSW.win} min. Si no se resuelve, cambiarlo a mano en el panel.`);
+    await putState(env, 'sys-catalogos', { ...st, errSent: slot.key });
+  }
+  return { slot: slot.key, catalogo: slot.name, fail, res };
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin');
@@ -814,6 +889,28 @@ export default {
       if (!v || !v.db) return json(404, { error: 'Local no configurado' }, cors);
       const o = url.origin;
       return json(200, Object.assign({ venueName: v.name || vn, apiKey: v.token, stationIds: v.stations || [], apiUrl: `${o}/${vn}/ego`, toolkitUrl: `${o}/${vn}/tk`, pollSec: v.poll || 6 }, v.startSeq > 0 ? { startSequence: v.startSeq } : {}), cors);
+    }
+    // /todos/catalogos (ADMIN_TOKEN): catálogo automático de Samsara
+    //   GET                          -> estado actual de las estaciones y el catálogo que corresponde ahora (no escribe nada)
+    //   POST { estacion, catalogo }  -> cambia UNA estación (solo las 5 de Samsara y solo After/Noche del evento 502)
+    if (url.pathname === '/todos/catalogos') {
+      const key = request.headers.get('x-api-key') || '';
+      if (!env.ADMIN_TOKEN || !safeEqual(key, env.ADMIN_TOKEN)) return json(401, { error: 'Token inválido' }, cors);
+      if (!env.GOFUN_API_KEY) return json(503, { error: 'Falta el secreto GOFUN_API_KEY' }, cors);
+      try {
+        if (request.method === 'GET') {
+          const slot = catSlot(Date.now()), bad = await catCheck(env), est = [];
+          for (const id of CATSW.stations) { const g = await catApi(env, 'GET', `/stations/${id}`); est.push({ id, http: g.status, evento: g.body && g.body.event_id, tipo: g.body && g.body.type, nombre: g.body && g.body.name, catalogo: g.body && g.body.catalog ? g.body.catalog.id : null }); }
+          return json(200, { ahora: slot.name, catalogoEsperado: slot.cat, catalogosOk: !bad, problema: bad, estaciones: est }, cors);
+        }
+        if (request.method === 'POST') {
+          let b; try { b = await request.json(); } catch { return json(400, { error: 'JSON inválido' }, cors); }
+          if (!CATSW.stations.includes(b.estacion) || ![CATSW.after, CATSW.noche].includes(b.catalogo)) return json(400, { error: 'estacion o catalogo fuera de lo permitido' }, cors);
+          const bad = await catCheck(env); if (bad) return json(409, { error: bad }, cors);
+          return json(200, await catSetOne(env, b.estacion, b.catalogo), cors);
+        }
+      } catch (e) { return json(500, { error: e.message }, cors); }
+      return json(405, { error: 'GET o POST' }, cors);
     }
     // /todos/admin/venues (ADMIN_TOKEN): alta, edición y baja de locales
     //   GET                         -> { encKey, locales: [...] }
@@ -963,5 +1060,6 @@ export default {
   // Cron Trigger (cada minuto): alertas automáticas a Telegram
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runAll(env, event.scheduledTime || Date.now()).then(r => console.log(JSON.stringify(r))));
+    ctx.waitUntil(catSwitch(env, event.scheduledTime || Date.now()).then(r => { if (!r.skip) console.log('catalogos ' + JSON.stringify(r)); }).catch(e => console.log('catalogos error ' + e.message)));
   },
 };
