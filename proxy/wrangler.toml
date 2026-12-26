@@ -13,4 +13,4 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "gofun_control"
-database_id = "COMPLETAR-ID-DE-LA-BASE-D1"   # Cloudflare > D1 > gofun_control > ID
+database_id = "e4ec9825-4652-4e5d-8971-18e191c09dda"   # Cloudflare > D1 > gofun_control > ID
