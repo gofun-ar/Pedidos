@@ -31,6 +31,8 @@ jobs:
         run: node proxy/test_kds_client.mjs
       - name: IVA y subtotales del KDS
         run: node proxy/test_kds_iva.mjs
+      - name: Catálogo automático de Samsara
+        run: node proxy/test_catalog.mjs
 
   desplegar:
     needs: verificar
